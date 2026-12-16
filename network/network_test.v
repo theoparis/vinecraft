@@ -562,3 +562,165 @@ fn early_test_server(mut listener net.TcpListener) !string {
 	srv.send_packet(0x29, login_play)!
 	return 'ok'
 }
+
+fn encode_test_varlong(val i64) []u8 {
+	mut v := u64(val)
+	mut out := []u8{}
+	for {
+		if (v & ~u64(0x7f)) == 0 {
+			out << u8(v)
+			break
+		}
+		out << u8((v & 0x7f) | 0x80)
+		v >>>= 7
+	}
+	return out
+}
+
+fn encode_test_section_pos(sx int, sy int, sz int) []u8 {
+	v := ((u64(sx) & 0x3fffff) << 42) | ((u64(sz) & 0x3fffff) << 20) | (u64(sy) & 0xfffff)
+	return encode_i64(i64(v))
+}
+
+fn test_java_block_state_names() {
+	assert java_block_name(0) == 'air'
+	assert java_block_name(1) == 'stone'
+	assert java_block_name(8) == 'grass_block'
+	assert java_block_name(10) == 'dirt'
+	assert java_block_name(-1) == ''
+	assert java_block_name(999999) == ''
+}
+
+fn test_decode_chunk_new_format() ! {
+	mut section := []u8{}
+	section << encode_u16(1)
+	section << encode_u16(0)
+	section << u8(4) // bits per entry, indirect palette
+	section << encode_varint(2)
+	section << encode_varint(0)
+	section << encode_varint(1)
+	mut longs := []u64{len: 256}
+	target := 2 * 256 + 3 * 16 + 1 // y=2, z=3, x=1 in network order
+	long_index := target / 16
+	shift := (target % 16) * 4
+	longs[long_index] = u64(1) << shift
+	for value in longs {
+		section << encode_i64(i64(value))
+	}
+	section << u8(0) // biome single valued
+	section << encode_varint(0)
+	mut payload := []u8{}
+	payload << encode_i32(4)
+	payload << encode_i32(-2)
+	payload << encode_varint(0) // heightmaps
+	payload << encode_byte_array(section)
+	chunk := decode_chunk_packet(payload, 777)!
+	assert chunk.x == 4 && chunk.z == -2
+	assert chunk.sections.len == 1
+	assert chunk.sections[0].len == 4096
+	idx := (1 << 8) | (3 << 4) | 2
+	assert chunk.sections[0][idx] == 1
+	assert chunk.sections[0][(2 << 8) | (3 << 4) | 2] == 0
+}
+
+fn test_decode_chunk_old_format() ! {
+	mut section := []u8{}
+	section << encode_u16(0)
+	section << u8(0) // single valued block palette
+	section << encode_varint(1)
+	section << encode_varint(0) // old format data length
+	section << u8(0) // single valued biome palette
+	section << encode_varint(0)
+	section << encode_varint(0)
+	mut payload := []u8{}
+	payload << encode_i32(1)
+	payload << encode_i32(2)
+	payload << [u8(10), 0] // empty anonymous NBT compound heightmaps
+	payload << encode_byte_array(section)
+	chunk := decode_chunk_packet(payload, 767)!
+	assert chunk.x == 1 && chunk.z == 2
+	assert chunk.sections.len == 1
+	assert chunk.sections[0][0] == 1
+	assert chunk.sections[0][4095] == 1
+}
+
+fn test_play_block_position_and_chat_events() ! {
+	mut client := ClientConnection{
+		connection:       unsafe { nil }
+		protocol_version: 767
+	}
+	mut block_payload := encode_position(10, -5, 3)
+	block_payload << encode_varint(1)
+	block := client.handle_block_update(block_payload)!
+	assert block.x == 10 && block.y == -5 && block.z == 3 && block.state_id == 1
+
+	mut section_payload := encode_test_section_pos(-1, 3, -2)
+	section_payload << encode_varint(1)
+	record := (u64(1) << 12) | (u64(2) << 8) | (u64(7) << 4) | u64(5)
+	section_payload << encode_test_varlong(i64(record))
+	section_event := client.handle_section_blocks(section_payload)!
+	assert section_event.updates.len == 1
+	update := section_event.updates[0]
+	assert update.x == -14 && update.y == 53 && update.z == -25 && update.state_id == 1
+
+	client.protocol_version = 777
+	mut time_payload := encode_i64(1000)
+	time_payload << encode_varint(1)
+	time_payload << encode_varint(0)
+	time_payload << encode_test_varlong(6000)
+	time_payload << encode_f32(0)
+	time_payload << encode_f32(1)
+	time_event := client.handle_update_time(time_payload)!
+	assert time_event.world_age == 1000 && time_event.time_of_day == 6000
+
+	chat_payload := [u8(8), 0, 2, `h`, `i`, 0]
+	chat_event := client.handle_system_chat(chat_payload)!
+	assert chat_event.message == 'hi'
+	assert !chat_event.overlay
+}
+
+fn test_send_player_move_includes_tick_end() ! {
+	mut listener := net.listen_tcp(.ip, '127.0.0.1:0')!
+	port := listener.addr()!.port()!
+	mut results := chan string{cap: 1}
+	spawn fn [mut listener, results] () {
+		mut conn := listener.accept() or {
+			results <- err.msg()
+			return
+		}
+		mut srv := ClientConnection{
+			connection:       conn
+			protocol_version: 777
+		}
+		first := srv.read_packet() or {
+			results <- err.msg()
+			return
+		}
+		second := srv.read_packet() or {
+			results <- err.msg()
+			return
+		}
+		results <- '${first.id},${second.id},${second.payload.len}'
+		conn.close() or {}
+	}()
+	conn := net.dial_tcp('127.0.0.1:${port}')!
+	mut client := &ClientConnection{
+		connection:       conn
+		protocol_version: 777
+	}
+	client.send_player_move(1.5, 64.0, -2.5, 10.0, 20.0, true, true)!
+	got := <-results
+	assert got == '31,13,0', got
+	client.close()
+	listener.close() or {}
+}
+
+fn test_tick_end_packet_ids() {
+	assert play_ids(767).sb_tick_end == -1
+	assert play_ids(768).sb_tick_end == 0x0b
+	assert play_ids(770).sb_tick_end == 0x0b
+	assert play_ids(771).sb_tick_end == 0x0c
+	assert play_ids(774).sb_tick_end == 0x0c
+	assert play_ids(775).sb_tick_end == 0x0d
+	assert play_ids(777).sb_tick_end == 0x0d
+}

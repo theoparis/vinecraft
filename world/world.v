@@ -141,6 +141,7 @@ mut:
 	writer_thread  thread
 	worker_count   int
 	no_save        bool
+	network        bool
 	stopped        bool
 	sequence       u64
 	chunks         map[string]&blocks.Chunk
@@ -171,6 +172,14 @@ pub fn new_world(mut store storage.LevelStore, reg &blocks.Registry, gen &worldg
 	for _ in 0 .. w.worker_count { w.threads << spawn worker(mut state) }
 	w.writer_thread = spawn writer(mut ws)
 	return w
+}
+
+pub fn new_network_world(reg &blocks.Registry) &World {
+	return &World{
+		reg:     reg
+		no_save: true
+		network: true
+	}
 }
 
 fn key(x int, z int) string { return '${x},${z}' }
@@ -220,6 +229,26 @@ pub fn (mut w World) fluid_state(id blocks.BlockId, depth int) blocks.BlockId {
 fn (mut w World) mark_dirty(x int, z int, mask u32) {
 	k := key(x, z)
 	if k in w.chunks { w.dirty[k] = w.dirty[k] | mask }
+}
+
+pub fn (mut w World) put_chunk(x int, z int, sections [][]blocks.BlockId) {
+	mut c := blocks.new_chunk(x, z)
+	for i in 0 .. blocks.num_subs {
+		if i < sections.len {
+			c.subs[i] = sections[i]
+		}
+	}
+	c.recompute_heights(w.reg)
+	k := key(x, z)
+	w.chunks[k] = c
+	w.dirty[k] = (w.dirty[k] or { u32(0) }) | u32(0xffffff)
+}
+
+pub fn (mut w World) remove_chunk(x int, z int) {
+	k := key(x, z)
+	w.chunks.delete(k)
+	w.dirty.delete(k)
+	w.inflight.delete(k)
 }
 
 pub fn (mut w World) set_block(x int, y int, z int, id blocks.BlockId) bool {
@@ -314,6 +343,9 @@ fn (mut w World) enqueue(s blocks.ChunkSnapshot) {
 }
 
 pub fn (mut w World) save_dirty(wait bool) ! {
+	if w.network {
+		return
+	}
 	if !w.no_save {
 		for _, mut c in w.chunks {
 			if c.dirty {
@@ -352,6 +384,9 @@ fn (mut w World) unload_far(cx int, cz int, radius int) {
 pub fn (mut w World) update(px f64, pz f64, radius int) {
 	if w.stopped { return }
 	w.frame++
+	if w.network {
+		return
+	}
 	cx := floor_div16(int(math.floor(px)))
 	cz := floor_div16(int(math.floor(pz)))
 	load_r := radius + 1
@@ -414,6 +449,9 @@ pub fn (w &World) loaded_count() int { return w.chunks.len }
 pub fn (w &World) inflight_count() int { return w.inflight.len }
 
 pub fn (w &World) writer_queue() int {
+	if w.network {
+		return 0
+	}
 	mut s := w.writer
 	s.mutex.lock()
 	n := s.queue.len + if s.busy { 1 } else { 0 }
@@ -430,6 +468,9 @@ pub fn (w &World) writer_written() u64 {
 }
 
 pub fn (w &World) chunks_generated() u64 {
+	if w.network {
+		return 0
+	}
 	mut s := w.workers
 	s.mutex.lock()
 	n := s.generated
@@ -438,6 +479,9 @@ pub fn (w &World) chunks_generated() u64 {
 }
 
 pub fn (w &World) chunks_loaded_from_disk() u64 {
+	if w.network {
+		return 0
+	}
 	mut s := w.workers
 	s.mutex.lock()
 	n := s.from_disk
@@ -447,6 +491,10 @@ pub fn (w &World) chunks_loaded_from_disk() u64 {
 
 pub fn (mut w World) shutdown() ! {
 	if w.stopped { return }
+	if w.network {
+		w.stopped = true
+		return
+	}
 	w.stopped = true
 	w.workers.mutex.lock()
 	for w.workers.outstanding > 0 { w.workers.done.wait() }

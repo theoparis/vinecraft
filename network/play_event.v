@@ -1,0 +1,88 @@
+module network
+
+pub struct NoEvent {}
+
+pub struct ChunkEvent {
+pub:
+	x        int
+	z        int
+	sections [][]i32
+}
+
+pub struct BlockUpdateEvent {
+pub:
+	x        int
+	y        int
+	z        int
+	state_id i32
+}
+
+pub struct SectionBlockUpdate {
+pub:
+	x        int
+	y        int
+	z        int
+	state_id i32
+}
+
+pub struct SectionBlocksEvent {
+pub:
+	updates []SectionBlockUpdate
+}
+
+pub struct ChunkUnloadEvent {
+pub:
+	x int
+	z int
+}
+
+pub struct PositionEvent {
+pub:
+	x              f64
+	y              f64
+	z              f64
+	yaw            f32
+	pitch          f32
+	teleport_id    i32
+	relative_flags i32
+}
+
+pub struct ChatEvent {
+pub:
+	message string
+	overlay bool
+}
+
+pub struct HealthEvent {
+pub:
+	health f32
+	food   int
+}
+
+pub struct TimeEvent {
+pub:
+	world_age   i64
+	time_of_day i64
+}
+
+pub struct GameModeEvent {
+pub:
+	mode int
+}
+
+pub struct DisconnectEvent {
+pub:
+	reason string
+}
+
+pub type PlayEvent = BlockUpdateEvent
+	| ChatEvent
+	| ChunkEvent
+	| ChunkUnloadEvent
+	| DisconnectEvent
+	| GameModeEvent
+	| HealthEvent
+	| NoEvent
+	| PositionEvent
+	| SectionBlocksEvent
+	| TimeEvent

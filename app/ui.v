@@ -24,7 +24,12 @@ pub fn draw_ui(mut ui render.Ui, mut g Game, mut block_models models.BlockModels
 	w := ui.width
 	h := ui.height
 	if g.screen == .loading {
-		centered(mut ui, 'Generating terrain...', f32(math.floor(h / 2 - 4)), 0xffffffff, true)
+		label := if g.network_client != nil {
+			'Loading multiplayer terrain...'
+		} else {
+			'Generating terrain...'
+		}
+		centered(mut ui, label, f32(math.floor(h / 2 - 4)), 0xffffffff, true)
 		centered(mut ui, '${g.world.loaded_count()} chunks loaded', f32(math.floor(h / 2 + 8)), 0xffaaaaaa, true)
 		return
 	}
@@ -77,12 +82,20 @@ pub fn draw_ui(mut ui render.Ui, mut g Game, mut block_models models.BlockModels
 				} else {
 					'running'
 				}})',
-				'Seed: ${g.store.info.seed}  ${if g.player_state.flying { 'flying ' } else { '' }}${if g.player_state.on_ground {
+			]
+			if g.network_client != nil {
+				lines << 'Server: ${g.options.server}  protocol ${g.network_client.protocol_version}  health ${g.health:.0f} food ${g.food}'
+			} else {
+				lines << 'Seed: ${g.store.info.seed}  ${if g.player_state.flying {
+					'flying '
+				} else {
+					''
+				}}${if g.player_state.on_ground {
 					'on ground'
 				} else {
 					'airborne'
-				}}',
-			]
+				}}'
+			}
 			if g.hit.hit {
 				lines << 'Targeting: ${g.registry.info(g.world.get_block(g.hit.x, g.hit.y, g.hit.z)).name} (${g.hit.x} ${g.hit.y} ${g.hit.z})'
 			}
@@ -92,6 +105,15 @@ pub fn draw_ui(mut ui render.Ui, mut g Game, mut block_models models.BlockModels
 				ui.text(line, 3, y, 0xffe0e0e0, true, 1)
 				y += 10
 			}
+		}
+	}
+	if g.network_client != nil && g.network_chat.len > 0 && g.screen == .playing {
+		start := if g.network_chat.len > 6 { g.network_chat.len - 6 } else { 0 }
+		for i in start .. g.network_chat.len {
+			line := g.network_chat[i]
+			line_y := h - 100 + f32(i - start) * 10
+			ui.rect(2, line_y - 1, ui.text_width(line, 1) + 4, 10, 0x60000000)
+			ui.text(line, 4, line_y, 0xffffffff, true, 1)
 		}
 	}
 	if g.screen == .inventory {

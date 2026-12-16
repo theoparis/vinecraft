@@ -17,6 +17,9 @@ fn mixed_seed(value u64) i64 {
 
 // new_game opens the level and initializes all non-graphics gameplay state.
 pub fn new_game(opt cli.Options) !&Game {
+	if opt.server != '' {
+		return new_network_game(opt)
+	}
 	seed := if s := opt.seed { s } else { mixed_seed(u64(time.now().unix()) ^ u64(0xdee951a7e)) }
 	mut store := if opt.no_save {
 		storage.open_read_only(opt.world_dir, seed)!
@@ -60,6 +63,13 @@ pub fn new_game(opt cli.Options) !&Game {
 }
 
 pub fn (mut g Game) shutdown() ! {
+	if g.network_client != unsafe { nil } {
+		g.network_closing = true
+		g.network_client.close()
+		g.network_thread.wait()
+		g.world.shutdown() or { return err }
+		return
+	}
 	mut failure := ''
 	g.save_all(true) or { failure = err.msg() }
 	g.world.shutdown() or { if failure == '' { failure = err.msg() } }
