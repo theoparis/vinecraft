@@ -164,14 +164,14 @@ fn (mut g Game) drain_network_events() {
 				g.apply_time_event(event)
 			}
 			network.HealthEvent {
-				if event.health < g.health {
+				if event.health < g.health && g.player_state.game_mode.takes_damage() {
 					g.damage_flash = 0.35
 				}
 				g.health = event.health
 				g.food = event.food
 			}
 			network.GameModeEvent {
-				g.player_state.creative = event.mode == 1
+				g.set_game_mode(gameplay.game_mode_from_int(event.mode))
 			}
 			network.DisconnectEvent {
 				g.last_error = 'disconnected: ${event.reason}'
@@ -238,14 +238,15 @@ pub fn new_network_game(opt cli.Options) !&Game {
 		username: opt.username
 	})!
 	mut w := world.new_network_world(reg)
-	hotbar, selected := initial_hotbar(reg, none)
-	player_creative := client.game_mode == 1 || client.join_info.game_mode == 1
+	inventory, selected := initial_inventory(reg, none)
+	raw_mode := if client.game_mode != 0 { client.game_mode } else { client.join_info.game_mode }
+	mode := gameplay.game_mode_from_int(raw_mode)
 	mut g := &Game{
 		options:          opt
 		registry:         reg
 		world:            w
 		network_client:   client
-		hotbar:           hotbar
+		inventory:        inventory
 		selected:         selected
 		radius:           if opt.render_distance < 2 {
 			2
@@ -260,7 +261,12 @@ pub fn new_network_game(opt cli.Options) !&Game {
 		script:           new_script(opt.script)
 		java_block_cache: []blocks.BlockId{len: 32768, init: java_block_unmapped}
 	}
-	g.player_state.creative = player_creative
+	g.player_state.game_mode = mode
+	if mode.noclip() {
+		g.player_state.flying = true
+	} else if !mode.can_fly() {
+		g.player_state.flying = false
+	}
 	g.network_thread = spawn network_reader(mut g)
 	return g
 }

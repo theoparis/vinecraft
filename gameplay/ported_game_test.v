@@ -281,7 +281,7 @@ fn test_ported_water_lava_reaction() {
 fn test_player_fall_damage_tracking() {
 	mut w := PortedWorld{ reg: blocks.new_registry() }
 	ported_floor(mut w, 8, 100)
-	mut p := Player{ pos: Vec3{ x: 0.5, y: 105, z: 0.5 } }
+	mut p := Player{ pos: Vec3{ x: 0.5, y: 105, z: 0.5 }, game_mode: .survival }
 	for _ in 0 .. 240 { p.update(1.0 / 60, MoveInput{}, w) }
 	assert p.on_ground
 	assert p.pending_fall_damage == 1
