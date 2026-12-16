@@ -19,6 +19,12 @@ fn test_rejects_missing_and_unknown_options() {
 	assert false
 }
 
+fn test_parses_server_options() {
+	opt := parse(['--server', 'example.org:25565', '--username', 'Alex']) or { panic(err) }
+	assert opt.server == 'example.org:25565'
+	assert opt.username == 'Alex'
+}
+
 fn test_rejects_unknown_option() {
 	parse(['--not-an-option']) or {
 		assert err.msg().contains('unknown option')

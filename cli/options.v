@@ -18,6 +18,8 @@ Usage: vinecraft [options]
   --frames <n>                   Exit after n frames
   --no-save                      Do not save the world
   --write-builtin-pack <zip>     Write the built-in resource pack and exit
+  --server <host[:port]>         Connect to a Java Edition server
+  --username <name>              Offline-mode username (default: saved account or Player)
   --verbose                      Debug logging
   --help
 
@@ -57,6 +59,8 @@ pub mut:
 	verbose         bool
 	export_pack     string
 	help            bool
+	server          string
+	username        string
 }
 
 struct Cursor {
@@ -100,6 +104,8 @@ pub fn parse(args []string) !Options {
 				z := c.value(a)!.f64()
 				opt.start_pos = [x, y, z]!
 			}
+			'--server' { opt.server = c.value(a)! }
+			'--username' { opt.username = c.value(a)! }
 			'--yaw' { opt.yaw = c.value(a)!.f32() }
 			'--pitch' { opt.pitch = c.value(a)!.f32() }
 			'--time' { opt.time = c.value(a)!.i64() }
