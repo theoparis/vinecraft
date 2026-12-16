@@ -21,6 +21,8 @@ Usage: vinecraft [options]
   --verbose                      Debug logging
   --help
 
+Account: vinecraft auth login|status|logout (Microsoft authentication)
+
 Script actions: wait N | idle | ground | setblock X Y Z NAME [k=v..] | nudge DX DY DZ |
 mark | assert_marked NAME | shot FILE | tp X Y Z | look YAW PITCH | break | place |
 select N | time T | freeze | fly on|off | walk FWD STRAFE FRAMES | jump FRAMES |
