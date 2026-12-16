@@ -6,7 +6,6 @@ import time
 import sokol.sapp
 import sokol.gfx
 import vinecraft.assets
-import vinecraft.blocks
 import vinecraft.cli
 import vinecraft.models
 import vinecraft.render
@@ -21,13 +20,14 @@ mut:
 	renderer     &render.WorldRenderer = unsafe { nil }
 	ui           render.Ui
 	ui_gpu       render.UiGpu
+	gui          render.GuiAssets
 	sky_gpu      render.SkyGpu
 	cloud_gpu    render.CloudGpu
 	particle_gpu render.ParticleGpu
 	clouds       render.Clouds
 	particles    render.Particles
 	input        Input
-	creative     []blocks.BlockId
+	catalog      CreativeCatalog
 	last_time    f64
 	fps_elapsed  f64
 	fps_frames   int
@@ -67,6 +67,7 @@ fn init(data voidptr) {
 		return
 	}
 	rt.ui.set_font(render.ui_texture(font), font)
+	rt.gui = render.load_gui_assets(rt.packs)
 	mut workers := rt.game.options.threads
 	if workers <= 0 {
 		workers = runtime.nr_cpus() - 1
@@ -78,7 +79,7 @@ fn init(data voidptr) {
 	rt.cloud_gpu = render.new_cloud_gpu()
 	rt.particle_gpu = render.new_particle_gpu()
 	rt.clouds = render.new_clouds(rt.packs)
-	rt.creative = creative_blocks(rt.game.registry)
+	rt.catalog = build_creative_catalog(rt.game.registry)
 	rt.last_time = seconds()
 	rt.initialized = true
 }
@@ -138,7 +139,7 @@ fn frame(data voidptr) {
 		}
 	}
 	rt.ui.begin(sapp.width(), sapp.height())
-	draw_ui(mut rt.ui, mut rt.game, mut rt.models, rt.renderer.atlas_image().id, rt.renderer.stats, mut rt.input, rt.creative)
+	draw_ui(mut rt.ui, rt.gui, mut rt.game, mut rt.models, rt.renderer.atlas_image().id, rt.renderer.stats, mut rt.input, rt.catalog, now)
 	rt.ui_gpu.draw(&rt.ui)
 	gfx.end_pass()
 	if rt.game.pending_screenshot != '' {
@@ -167,7 +168,7 @@ fn frame(data voidptr) {
 fn event(e &sapp.Event, data voidptr) {
 	mut rt := unsafe { &Runtime(data) }
 	if !rt.initialized { return }
-	rt.input.event(mut rt.game, e, seconds(), rt.ui.width, rt.ui.height, rt.ui.scale, rt.creative)
+	rt.input.event(mut rt.game, e, seconds(), rt.ui.width, rt.ui.height, rt.ui.scale, rt.catalog)
 }
 
 fn cleanup(data voidptr) {
@@ -177,6 +178,7 @@ fn cleanup(data voidptr) {
 		rt.sky_gpu.free()
 		rt.cloud_gpu.free()
 		rt.particle_gpu.free()
+		rt.gui.free()
 		gfx.destroy_image(gfx.Image{ id: rt.ui.font.id })
 		rt.ui_gpu.free()
 	}

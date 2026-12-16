@@ -21,6 +21,7 @@ mut:
 	set_time(ticks i64)
 	freeze_time()
 	toggle_inventory()
+	set_game_mode(mode gameplay.GameMode)
 	set_radius(radius int)
 	save()
 	show_debug()
@@ -205,6 +206,15 @@ pub fn (mut s Script) advance(mut host ScriptHost, now f64, screenshot_pending b
 				if s.movement_frames > 0 { return none }
 			}
 			'inv' { host.toggle_inventory() }
+			'gamemode' {
+				if a.len > 1 {
+					if mode := gameplay.parse_game_mode(a[1]) {
+						host.set_game_mode(mode)
+					} else {
+						eprintln('script: ${err}')
+					}
+				}
+			}
 			'radius' { host.set_radius(int(math.max(2, math.min(32, arg(a, 1, 0))))) }
 			'save' { host.save() }
 			'debug' { host.show_debug() }

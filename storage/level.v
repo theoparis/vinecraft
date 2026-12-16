@@ -28,12 +28,14 @@ pub mut:
 
 pub struct PlayerData {
 pub mut:
-	pos      [3]f64
-	yaw      f32
-	pitch    f32
-	flying   bool
-	selected int
-	hotbar   []InventorySlot
+	pos       [3]f64
+	yaw       f32
+	pitch     f32
+	flying    bool
+	selected  int
+	health    f32 = 20
+	hotbar    []InventorySlot
+	inventory []InventorySlot
 }
 
 pub struct LevelStore {

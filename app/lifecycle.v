@@ -4,6 +4,7 @@ import runtime
 import time
 import vinecraft.blocks
 import vinecraft.cli
+import vinecraft.gameplay
 import vinecraft.storage
 import vinecraft.world
 import vinecraft.worldgen
@@ -37,8 +38,25 @@ pub fn new_game(opt cli.Options) !&Game {
 	mut w := world.new_world(mut store, reg, gen, workers, opt.no_save)
 	mut saved := ?storage.PlayerData(none)
 	if data := store.load_player() { saved = data }
-	player := place_player(mut store.info, gen, saved, opt)
-	hotbar, selected := initial_hotbar(reg, saved)
+	mut player := place_player(mut store.info, gen, saved, opt)
+	mode := if m := opt.game_mode {
+		store.info.game_type = int(m)
+		m
+	} else {
+		gameplay.game_mode_from_int(store.info.game_type)
+	}
+	player.game_mode = mode
+	if mode.noclip() {
+		player.flying = true
+	} else if !mode.can_fly() {
+		player.flying = false
+	}
+	inventory, selected := initial_inventory(reg, saved)
+	health := if pd := saved {
+		if pd.health > 0 { pd.health } else { f32(20) }
+	} else {
+		f32(20)
+	}
 	ticks := if t := opt.time { t } else { store.info.time }
 	return &Game{
 		options:          opt
@@ -47,8 +65,9 @@ pub fn new_game(opt cli.Options) !&Game {
 		generator:        gen
 		world:            w
 		player_state:     player
-		hotbar:           hotbar
+		inventory:        inventory
 		selected:         selected
+		health:           health
 		had_saved_player: saved != none
 		radius:           if opt.render_distance < 2 {
 			2

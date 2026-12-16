@@ -202,7 +202,7 @@ fn test_network_game_loads_server_world() ! {
 	assert g.world.get_block(0, 65, 0) == 0
 	assert g.player_state.pos.x == 0.5 && g.player_state.pos.y == 65.0
 	assert g.network_chat.len > 0 && g.network_chat[0] == 'hello'
-	assert g.player_state.creative
+	assert g.player_state.game_mode == .creative
 	g.shutdown() or { panic(err) }
 	result := <-results
 	assert result == 'ok', result

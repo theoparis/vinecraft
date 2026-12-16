@@ -1,5 +1,7 @@
 module cli
 
+import vinecraft.gameplay
+
 pub const usage = 'Vinecraft - single-player Bedrock-style voxel game
 
 Usage: vinecraft [options]
@@ -20,6 +22,7 @@ Usage: vinecraft [options]
   --write-builtin-pack <zip>     Write the built-in resource pack and exit
   --server <host[:port]>         Connect to a Java Edition server
   --username <name>              Offline-mode username (default: saved account or Player)
+  --gamemode <mode>              Game mode: survival, creative, adventure, spectator
   --verbose                      Debug logging
   --help
 
@@ -27,7 +30,7 @@ Account: vinecraft auth login|status|logout (Microsoft authentication)
 
 Script actions: wait N | idle | ground | setblock X Y Z NAME [k=v..] | nudge DX DY DZ |
 mark | assert_marked NAME | shot FILE | tp X Y Z | look YAW PITCH | break | place |
-select N | time T | freeze | fly on|off | walk FWD STRAFE FRAMES | jump FRAMES |
+select N | time T | freeze | fly on|off | gamemode MODE | walk FWD STRAFE FRAMES | jump FRAMES |
 inv | radius N | save | debug | log MSG | assert_block X Y Z NAME |
 assert_target NAME | assert_ground | quit
 
@@ -61,6 +64,7 @@ pub mut:
 	help            bool
 	server          string
 	username        string
+	game_mode       ?gameplay.GameMode
 }
 
 struct Cursor {
@@ -106,6 +110,7 @@ pub fn parse(args []string) !Options {
 			}
 			'--server' { opt.server = c.value(a)! }
 			'--username' { opt.username = c.value(a)! }
+			'--gamemode', '--game-mode' { opt.game_mode = gameplay.parse_game_mode(c.value(a)!)! }
 			'--yaw' { opt.yaw = c.value(a)!.f32() }
 			'--pitch' { opt.pitch = c.value(a)!.f32() }
 			'--time' { opt.time = c.value(a)!.i64() }

@@ -28,7 +28,7 @@ pub mut:
 	in_water            bool
 	eyes_in_water       bool
 	in_lava             bool
-	creative            bool = true
+	game_mode           GameMode = .creative
 	fall_distance       f64
 	pending_fall_damage f32
 }
@@ -121,6 +121,12 @@ pub fn (mut p Player) update(dt f64, input MoveInput, world World) {
 	if !world.column_loaded(chunk_coord(floor_int(p.pos.x)), chunk_coord(floor_int(p.pos.z))) {
 		return
 	}
+	if !p.game_mode.can_fly() {
+		p.flying = false
+	}
+	if p.game_mode.noclip() {
+		p.flying = true
+	}
 	p.sneaking = input.sneak && !p.flying
 	feet := p.fluid_at(world, p.pos.y + 0.1)
 	body := p.fluid_at(world, p.pos.y + 0.9)
@@ -184,6 +190,14 @@ pub fn (mut p Player) update(dt f64, input MoveInput, world World) {
 	mut dx := p.vel.x * dt
 	dy := p.vel.y * dt
 	mut dz := p.vel.z * dt
+	if p.game_mode.noclip() {
+		p.pos.x += dx
+		p.pos.y += dy
+		p.pos.z += dz
+		p.on_ground = false
+		p.fall_distance = 0
+		return
+	}
 	if p.sneaking && p.on_ground {
 		for dx != 0 && !p.supported(world, p.pos.x + dx, p.pos.z) {
 			dx = if math.abs(dx) < 0.05 { 0.0 } else { dx - math.copysign(0.05, dx) }
@@ -223,7 +237,7 @@ pub fn (mut p Player) update(dt f64, input MoveInput, world World) {
 		p.pos = old
 		p.on_ground = t > -0.0099
 	}
-	if p.flying || p.in_water || p.in_lava {
+	if !p.game_mode.takes_damage() || p.flying || p.in_water || p.in_lava {
 		p.fall_distance = 0
 	} else {
 		if p.pos.y < start.y {

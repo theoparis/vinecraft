@@ -41,7 +41,7 @@ pub mut:
 	updates                    gameplay.BlockUpdates
 	script                     Script
 	screen                     Screen = .loading
-	hotbar                     [9]blocks.BlockId
+	inventory                  gameplay.Inventory
 	selected                   int
 	radius                     int = 10
 	ticks                      i64 = 1000
@@ -122,14 +122,45 @@ pub fn (mut g Game) set_block(x int, y int, z int, name string, states blocks.St
 	return true
 }
 
+pub fn (g &Game) game_mode() gameplay.GameMode {
+	return g.player_state.game_mode
+}
+
+pub fn (mut g Game) set_game_mode(mode gameplay.GameMode) {
+	g.player_state.game_mode = mode
+	if mode.noclip() {
+		g.player_state.flying = true
+	} else if !mode.can_fly() {
+		g.player_state.flying = false
+	}
+	if !mode.takes_damage() {
+		g.player_state.fall_distance = 0
+		g.player_state.pending_fall_damage = 0
+		g.damage_flash = 0
+	}
+	if g.store != unsafe { nil } {
+		g.store.info.game_type = int(mode)
+	}
+	if mode == .spectator && g.screen == .inventory {
+		g.inventory.return_transient_items()
+		g.screen = .playing
+	}
+	g.toast = 'Game mode: ${mode}'
+	g.toast_timer = 2
+}
+
 pub fn (mut g Game) break_block() {
+	mode := g.player_state.game_mode
+	if !mode.can_modify_blocks() {
+		return
+	}
 	if g.network_client != unsafe { nil } {
 		if !g.hit.hit { return }
 		mut client := g.network_client
 		client.send_player_action(0, g.hit.x, g.hit.y, g.hit.z, g.hit.face) or {
 			g.last_error = 'break block: ${err.msg()}'
 		}
-		if !g.player_state.creative {
+		if !mode.instant_break() {
 			client.send_player_action(2, g.hit.x, g.hit.y, g.hit.z, g.hit.face) or {
 				g.last_error = 'break block: ${err.msg()}'
 			}
@@ -137,11 +168,24 @@ pub fn (mut g Game) break_block() {
 		return
 	}
 	mut w := gameplay.World(g.world)
-	id := break_target(mut w, mut g.updates, g.hit, g.player_state.creative)
-	if id != 0 { g.broken << BrokenBlock{ id: id, x: g.hit.x, y: g.hit.y, z: g.hit.z } }
+	id := break_target(mut w, mut g.updates, g.hit, mode.instant_break())
+	if id != 0 {
+		g.broken << BrokenBlock{ id: id, x: g.hit.x, y: g.hit.y, z: g.hit.z }
+		if !mode.is_creative() {
+			mut base := g.registry.find(g.registry.info(id).name)
+			if base == 0 { base = id }
+			if base != 0 {
+				g.inventory.add_item(base, 1)
+			}
+		}
+	}
 }
 
 pub fn (mut g Game) place_block() {
+	mode := g.player_state.game_mode
+	if !mode.can_modify_blocks() {
+		return
+	}
 	if g.network_client != unsafe { nil } {
 		if !g.hit.hit { return }
 		cx := f32(g.hit.point.x - math.floor(g.hit.point.x))
@@ -153,22 +197,41 @@ pub fn (mut g Game) place_block() {
 		}
 		return
 	}
+	held := g.inventory.hotbar_id(g.selected)
+	if held == 0 {
+		return
+	}
 	mut w := gameplay.World(g.world)
-	place_target(mut w, mut g.registry, mut g.updates, g.hit, g.hotbar[g.selected], g.player_state)
+	if place_target(mut w, mut g.registry, mut g.updates, g.hit, held, g.player_state) {
+		if !mode.is_creative() {
+			g.inventory.consume_slot(g.selected, 1)
+		}
+	}
 }
 
 pub fn (mut g Game) pick_block() {
-	if !g.hit.hit { return }
+	if !g.hit.hit || !g.player_state.game_mode.has_hotbar() { return }
 	id := g.world.get_block(g.hit.x, g.hit.y, g.hit.z)
 	mut base := g.registry.find(g.registry.info(id).name)
 	if base == 0 { base = id }
-	for i, slot in g.hotbar {
-		if slot == base {
+	if base == 0 { return }
+	for i in 0 .. gameplay.hotbar_slots {
+		if g.inventory.hotbar_id(i) == base {
 			g.select_slot(i)
 			return
 		}
 	}
-	g.hotbar[g.selected] = base
+	if !g.player_state.game_mode.is_creative() {
+		for i in gameplay.hotbar_slots .. gameplay.total_slots {
+			if !g.inventory.slots[i].empty() && g.inventory.slots[i].id == base {
+				g.inventory.swap_with_hotbar(i, g.selected)
+				g.name_timer = 2
+				return
+			}
+		}
+		return
+	}
+	g.inventory.set_slot(g.selected, base, gameplay.max_stack_size)
 	g.name_timer = 2
 }
 
@@ -190,7 +253,12 @@ pub fn (mut g Game) set_time(ticks i64) {
 pub fn (mut g Game) freeze_time() { g.frozen = true }
 
 pub fn (mut g Game) toggle_inventory() {
-	g.screen = if g.screen == .inventory { .playing } else { .inventory }
+	if g.screen == .inventory {
+		g.inventory.return_transient_items()
+		g.screen = .playing
+	} else if g.player_state.game_mode != .spectator {
+		g.screen = .inventory
+	}
 }
 
 pub fn (mut g Game) set_radius(radius int) { g.radius = radius }
@@ -202,7 +270,7 @@ pub fn (mut g Game) request_screenshot(path string) { g.pending_screenshot = pat
 pub fn (mut g Game) quit() { g.quit_requested = true }
 
 pub fn (mut g Game) damage_player(amount f32) {
-	if amount <= 0 || g.network_client != unsafe { nil } {
+	if amount <= 0 || g.network_client != unsafe { nil } || !g.player_state.game_mode.takes_damage() {
 		return
 	}
 	g.health = f32(math.max(0.0, f64(g.health - amount)))
@@ -241,7 +309,7 @@ pub fn (mut g Game) save_all(wait bool) ! {
 	if g.network_client != unsafe { nil } || g.options.no_save { return }
 	g.world.save_dirty(wait)!
 	if !g.spawn_pending {
-		g.store.save_player(saved_player(g.player_state, g.hotbar, g.selected, g.registry))!
+		g.store.save_player(saved_player(g.player_state, g.inventory, g.selected, g.health, g.registry))!
 	}
 	g.store.info.time = g.ticks
 	g.store.write_level_dat()!
@@ -347,12 +415,10 @@ pub fn (mut g Game) update(dt f64, now f64, input gameplay.MoveInput, left bool,
 	g.camera.fovy = f32((70 + if g.player_state.sprinting { 6 } else { 0 }) * math.pi / 180)
 	g.camera.zfar = f32(math.max(160, g.radius * 32))
 	f := g.camera.forward()
-	if g.network_client == unsafe { nil } || g.world.column_loaded(int(math.floor(eye.x / 16)), int(math.floor(eye.z / 16))) {
-		g.hit = gameplay.raycast(gameplay.World(g.world), eye, gameplay.Vec3{ x: f.x, y: f.y, z: f.z }, if g.player_state.creative {
-			8
-		} else {
-			5
-		})
+	if g.player_state.game_mode == .spectator {
+		g.hit = gameplay.RayHit{}
+	} else if g.network_client == unsafe { nil } || g.world.column_loaded(int(math.floor(eye.x / 16)), int(math.floor(eye.z / 16))) {
+		g.hit = gameplay.raycast(gameplay.World(g.world), eye, gameplay.Vec3{ x: f.x, y: f.y, z: f.z }, g.player_state.game_mode.reach())
 	} else {
 		g.hit = gameplay.RayHit{}
 	}
