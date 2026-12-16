@@ -8,9 +8,13 @@ const cloud_fs = '#version 330 core\nin float vshade; in float dist; uniform vec
 
 pub struct CloudGpu {
 mut:
-	shader gfx.Shader
-	depth  gfx.Pipeline
-	color  gfx.Pipeline
+	shader  gfx.Shader
+	depth   gfx.Pipeline
+	color   gfx.Pipeline
+	buffer  gfx.Buffer
+	count   int
+	built_i int = -2147483648
+	built_j int = -2147483648
 }
 
 pub fn new_cloud_gpu() CloudGpu {
@@ -39,13 +43,24 @@ pub fn new_cloud_gpu() CloudGpu {
 	return CloudGpu{ shader: shader, depth: depth, color: color }
 }
 
-pub fn (gpu &CloudGpu) draw(mut clouds Clouds, cam Camera, sky SkyState, seconds f64) {
+pub fn (mut gpu CloudGpu) draw(mut clouds Clouds, cam Camera, sky SkyState, seconds f64) {
 	offset := clouds.prepare(cam, seconds)
-	if clouds.vertices.len == 0 { return }
-	data := gfx.Range{ ptr: clouds.vertices.data, size: u32(clouds.vertices.len * int(sizeof(CloudVertex))) }
-	buffer := gfx.make_buffer(&gfx.BufferDesc{ size: data.size, data: data })
+	if clouds.built_i != gpu.built_i || clouds.built_j != gpu.built_j {
+		if gpu.count > 0 {
+			gfx.destroy_buffer(gpu.buffer)
+			gpu.count = 0
+		}
+		if clouds.vertices.len > 0 {
+			data := gfx.Range{ ptr: clouds.vertices.data, size: u32(clouds.vertices.len * int(sizeof(CloudVertex))) }
+			gpu.buffer = gfx.make_buffer(&gfx.BufferDesc{ size: data.size, data: data })
+			gpu.count = clouds.vertices.len
+		}
+		gpu.built_i = clouds.built_i
+		gpu.built_j = clouds.built_j
+	}
+	if gpu.count == 0 { return }
 	mut binding := gfx.Bindings{}
-	binding.vertex_buffers[0] = buffer
+	binding.vertex_buffers[0] = gpu.buffer
 	mat := cam.view_proj()
 	mut vs := [20]f32{}
 	for i in 0 .. 16 { vs[i] = mat[i] }
@@ -57,17 +72,17 @@ pub fn (gpu &CloudGpu) draw(mut clouds Clouds, cam Camera, sky SkyState, seconds
 		(1 + (sky.fog_color[2] - 1) * 0.35) * l, f32(0), sky.fog_color[0], sky.fog_color[1],
 		sky.fog_color[2], f32(0), f32(math.max(sky.fog_start, 60)),
 		f32(math.max(sky.fog_end * 1.9, 200)), f32(0), f32(0)]!
-	for pip in [gpu.depth, gpu.color] {
+	for pip in [gpu.depth, gpu.color]! {
 		gfx.apply_pipeline(pip)
 		gfx.apply_bindings(&binding)
 		gfx.apply_uniforms(.vs, 0, &gfx.Range{ ptr: unsafe { &vs[0] }, size: 80 })
 		gfx.apply_uniforms(.fs, 0, &gfx.Range{ ptr: unsafe { &fs[0] }, size: 48 })
-		gfx.draw(0, clouds.vertices.len, 1)
+		gfx.draw(0, gpu.count, 1)
 	}
-	gfx.destroy_buffer(buffer)
 }
 
 pub fn (mut gpu CloudGpu) free() {
+	if gpu.count > 0 { gfx.destroy_buffer(gpu.buffer) }
 	gfx.destroy_pipeline(gpu.depth)
 	gfx.destroy_pipeline(gpu.color)
 	gfx.destroy_shader(gpu.shader)

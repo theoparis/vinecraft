@@ -10,6 +10,8 @@ mut:
 	shader   gfx.Shader
 	pipeline gfx.Pipeline
 	sampler  gfx.Sampler
+	buf      gfx.Buffer
+	buf_cap  int
 }
 
 pub fn new_particle_gpu() ParticleGpu {
@@ -32,16 +34,32 @@ pub fn new_particle_gpu() ParticleGpu {
 	pd.layout.attrs[0].format = .float3
 	pd.layout.attrs[1].format = .float3
 	pd.layout.attrs[2].format = .float4
-	return ParticleGpu{ shader: shader, pipeline: gfx.make_pipeline(&pd), sampler: gfx.make_sampler(&gfx.SamplerDesc{ min_filter: .nearest, mag_filter: .nearest }) }
+	init_cap := 4096
+	buf := gfx.make_buffer(&gfx.BufferDesc{ size: u32(init_cap * int(sizeof(ParticleVertex))), usage: .stream })
+	return ParticleGpu{
+		shader:   shader
+		pipeline: gfx.make_pipeline(&pd)
+		sampler:  gfx.make_sampler(&gfx.SamplerDesc{ min_filter: .nearest, mag_filter: .nearest })
+		buf:      buf
+		buf_cap:  init_cap
+	}
 }
 
-pub fn (gpu &ParticleGpu) draw(mut particles Particles, cam Camera, sky SkyState, atlas gfx.Image) {
+pub fn (mut gpu ParticleGpu) draw(mut particles Particles, cam Camera, sky SkyState, atlas gfx.Image) {
+	if particles.list.len == 0 { return }
 	particles.prepare(cam, sky)
 	if particles.vertices.len == 0 { return }
+	if particles.vertices.len > gpu.buf_cap {
+		mut new_cap := gpu.buf_cap
+		for new_cap < particles.vertices.len { new_cap *= 2 }
+		gfx.destroy_buffer(gpu.buf)
+		gpu.buf = gfx.make_buffer(&gfx.BufferDesc{ size: u32(new_cap * int(sizeof(ParticleVertex))), usage: .stream })
+		gpu.buf_cap = new_cap
+	}
 	data := gfx.Range{ ptr: particles.vertices.data, size: u32(particles.vertices.len * int(sizeof(ParticleVertex))) }
-	buffer := gfx.make_buffer(&gfx.BufferDesc{ size: data.size, data: data })
+	gfx.update_buffer(gpu.buf, &data)
 	mut binding := gfx.Bindings{}
-	binding.vertex_buffers[0] = buffer
+	binding.vertex_buffers[0] = gpu.buf
 	binding.fs.images[0] = atlas
 	binding.fs.samplers[0] = gpu.sampler
 	gfx.apply_pipeline(gpu.pipeline)
@@ -52,10 +70,10 @@ pub fn (gpu &ParticleGpu) draw(mut particles Particles, cam Camera, sky SkyState
 	gfx.apply_uniforms(.vs, 0, &gfx.Range{ ptr: unsafe { &vp[0] }, size: 64 })
 	gfx.apply_uniforms(.fs, 0, &gfx.Range{ ptr: unsafe { &fs[0] }, size: 32 })
 	gfx.draw(0, particles.vertices.len, 1)
-	gfx.destroy_buffer(buffer)
 }
 
 pub fn (mut gpu ParticleGpu) free() {
+	gfx.destroy_buffer(gpu.buf)
 	gfx.destroy_pipeline(gpu.pipeline)
 	gfx.destroy_shader(gpu.shader)
 	gfx.destroy_sampler(gpu.sampler)

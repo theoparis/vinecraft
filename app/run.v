@@ -112,7 +112,7 @@ fn frame(data voidptr) {
 		sapp.quit()
 		return
 	}
-	tod := render.TimeOfDay{ ticks: rt.game.ticks }
+	tod := rt.game.time_of_day()
 	mut sky := render.sky_state(tod, f32(rt.game.radius * 16))
 	sky.anim_tick = f32(now * 20)
 	if rt.game.player_state.eyes_in_water {

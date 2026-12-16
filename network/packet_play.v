@@ -220,29 +220,50 @@ fn (mut c ClientConnection) handle_system_chat(payload []u8) !ChatEvent {
 fn (mut c ClientConnection) handle_update_time(payload []u8) !TimeEvent {
 	mut r := new_packet_reader(payload)
 	age := r.read_i64()!
-	mut time_of_day := i64(0)
+	mut time_of_day := c.world_time
+	mut partial_tick := f32(0)
+	mut rate := f32(1)
+	mut has_clock := false
 	if c.protocol_version >= 775 {
 		clock_count := int(r.read_varint()!)
-		for i in 0 .. clock_count {
+		for _ in 0 .. clock_count {
 			id := r.read_varint()!
 			total := r.read_varlong()!
-			_ := r.read_f32()! // fractional time
-			_ := r.read_f32()! // rate
-			if i == 0 || id == 0 {
+			partial := r.read_f32()!
+			clock_rate := r.read_f32()!
+			if !has_clock || id == 0 {
 				time_of_day = total
+				partial_tick = partial
+				rate = clock_rate
+				has_clock = true
 			}
 		}
-	} else {
+	} else if c.protocol_version >= 768 {
 		time_of_day = r.read_i64()!
-		if c.protocol_version >= 773 {
-			_ := r.read_bool()!
+		tick_day_time := r.read_bool()!
+		rate = if tick_day_time { f32(1) } else { f32(0) }
+		has_clock = true
+	} else {
+		raw_time := r.read_i64()!
+		if raw_time < 0 {
+			time_of_day = if raw_time == -1 { i64(0) } else { -raw_time }
+			rate = 0
+		} else {
+			time_of_day = raw_time
+			rate = 1
 		}
+		has_clock = true
 	}
 	c.world_age = age
-	c.world_time = time_of_day
+	if has_clock {
+		c.world_time = time_of_day
+	}
 	return TimeEvent{
-		world_age:   age
-		time_of_day: time_of_day
+		world_age:    age
+		time_of_day:  time_of_day
+		partial_tick: partial_tick
+		rate:         rate
+		has_clock:    has_clock
 	}
 }
 

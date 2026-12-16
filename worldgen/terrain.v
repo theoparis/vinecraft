@@ -35,8 +35,14 @@ fn (g &WorldGen) carve(mut c blocks.Chunk, cols []Column, reg &blocks.Registry, 
 	deep := reg.find('deepslate')
 	bedrock := reg.find('bedrock')
 	sand := reg.find('sand')
+	sandstone := reg.find('sandstone')
 	snow := reg.find('snow')
 	dirt := reg.find('dirt')
+	coarse_dirt := reg.find('coarse_dirt')
+	grass_block := reg.find('grass_block')
+	gravel := reg.find('gravel')
+	clay := reg.find('clay')
+	ice := reg.find('ice')
 	water := reg.find('water')
 	lava := reg.find('lava')
 	for lx in 0 .. 16 {
@@ -44,7 +50,7 @@ fn (g &WorldGen) carve(mut c blocks.Chunk, cols []Column, reg &blocks.Registry, 
 			col := cols[(lz + pad) * ext + lx + pad]
 			h := col.height
 			rnd := hash_unit(hash_coords(u64(g.seed), wx + lx, 7, wz + lz))
-			mut top_block := reg.find('grass_block')
+			mut top_block := grass_block
 			mut filler := dirt
 			mut depth := 3 + int(rnd * 2)
 			match col.biome {
@@ -61,9 +67,9 @@ fn (g &WorldGen) carve(mut c blocks.Chunk, cols []Column, reg &blocks.Registry, 
 				0, 24, 10 {
 					k := hash_unit(hash_coords(u64(g.seed), (wx + lx) >> 3, 3, (wz + lz) >> 3))
 					top_block = if k < 0.15 {
-						reg.find('gravel')
+						gravel
 					} else if k < 0.25 {
-						reg.find('clay')
+						clay
 					} else {
 						sand
 					}
@@ -84,7 +90,7 @@ fn (g &WorldGen) carve(mut c blocks.Chunk, cols []Column, reg &blocks.Registry, 
 				}
 				else {}
 			}
-			if col.biome == 35 && rnd < 0.05 { top_block = reg.find('coarse_dirt') }
+			if col.biome == 35 && rnd < 0.05 { top_block = coarse_dirt }
 			top := int(math.max(h, sea_level))
 			for y := -64; y <= top; y++ {
 				mut id := blocks.BlockId(0)
@@ -102,7 +108,7 @@ fn (g &WorldGen) carve(mut c blocks.Chunk, cols []Column, reg &blocks.Registry, 
 					} else {
 						id = stone
 					}
-					if id == sand && y <= h - 4 && col.biome == 2 { id = reg.find('sandstone') }
+					if id == sand && y <= h - 4 && col.biome == 2 { id = sandstone }
 					if y > -60 && y <= h - 1 && id != bedrock {
 						yi := y + 60
 						if yi >= 0 && yi < ny {
@@ -116,7 +122,7 @@ fn (g &WorldGen) carve(mut c blocks.Chunk, cols []Column, reg &blocks.Registry, 
 						}
 					}
 				} else if y <= sea_level {
-					id = if col.biome == 10 && y == sea_level { reg.find('ice') } else { water }
+					id = if col.biome == 10 && y == sea_level { ice } else { water }
 				}
 				if id != 0 { c.set(lx, y, lz, id) }
 			}

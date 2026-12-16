@@ -14,11 +14,18 @@ pub mut:
 
 pub struct TimeOfDay {
 pub:
-	ticks i64
+	ticks   i64
+	partial f64
+}
+
+pub fn (t TimeOfDay) exact_ticks() f64 {
+	return f64(t.ticks) + t.partial
 }
 
 pub fn (t TimeOfDay) sun_angle() f32 {
-	return f32(2.0 * math.pi * (f64(t.ticks % 24000) - 6000.0) / 24000.0)
+	mut day_ticks := math.fmod(t.exact_ticks(), 24000.0)
+	if day_ticks < 0 { day_ticks += 24000.0 }
+	return f32(2.0 * math.pi * (day_ticks - 6000.0) / 24000.0)
 }
 
 pub fn (t TimeOfDay) sun_dir() Vec3 {

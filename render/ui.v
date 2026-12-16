@@ -42,6 +42,7 @@ pub mut:
 	width       f32
 	height      f32
 	batches     []UiBatch
+	batch_count int
 	font        UiTexture
 	glyph_width [256]f32
 }
@@ -50,7 +51,10 @@ pub fn (mut ui Ui) begin(width int, height int) {
 	ui.scale = f32(math.min(4, math.max(1, math.floor(math.min(f32(width) / 320, f32(height) / 240)))))
 	ui.width = f32(width) / ui.scale
 	ui.height = f32(height) / ui.scale
-	ui.batches.clear()
+	for i in 0 .. ui.batch_count {
+		ui.batches[i].vertices.clear()
+	}
+	ui.batch_count = 0
 }
 
 pub fn (mut ui Ui) set_font(tex UiTexture, img assets.Image) {
@@ -77,12 +81,28 @@ pub fn (mut ui Ui) set_font(tex UiTexture, img assets.Image) {
 }
 
 pub fn (mut ui Ui) quad(mode UiMode, texture u32, p [4][2]f32, uv [4][2]f32, argb u32, layer f32) {
-	if ui.batches.len == 0 || ui.batches.last().mode != mode || ui.batches.last().texture != texture {
-		ui.batches << UiBatch{ mode: mode, texture: texture }
+	if ui.batch_count == 0 || ui.batches[ui.batch_count - 1].mode != mode
+		|| ui.batches[ui.batch_count - 1].texture != texture {
+		if ui.batch_count < ui.batches.len {
+			ui.batches[ui.batch_count].mode = mode
+			ui.batches[ui.batch_count].texture = texture
+			ui.batches[ui.batch_count].vertices.clear()
+		} else {
+			ui.batches << UiBatch{ mode: mode, texture: texture }
+		}
+		ui.batch_count++
 	}
-	for k in [0, 1, 2, 2, 3, 0] {
-		ui.batches[ui.batches.len - 1].vertices << UiVertex{p[k][0], p[k][1], uv[k][0], uv[k][1], layer, u8(argb >> 16), u8(argb >> 8), u8(argb), u8(argb >> 24)}
-	}
+	idx := ui.batch_count - 1
+	r := u8(argb >> 16)
+	g := u8(argb >> 8)
+	b := u8(argb)
+	a := u8(argb >> 24)
+	ui.batches[idx].vertices << UiVertex{p[0][0], p[0][1], uv[0][0], uv[0][1], layer, r, g, b, a}
+	ui.batches[idx].vertices << UiVertex{p[1][0], p[1][1], uv[1][0], uv[1][1], layer, r, g, b, a}
+	ui.batches[idx].vertices << UiVertex{p[2][0], p[2][1], uv[2][0], uv[2][1], layer, r, g, b, a}
+	ui.batches[idx].vertices << UiVertex{p[2][0], p[2][1], uv[2][0], uv[2][1], layer, r, g, b, a}
+	ui.batches[idx].vertices << UiVertex{p[3][0], p[3][1], uv[3][0], uv[3][1], layer, r, g, b, a}
+	ui.batches[idx].vertices << UiVertex{p[0][0], p[0][1], uv[0][0], uv[0][1], layer, r, g, b, a}
 }
 
 pub fn (mut ui Ui) rect(x f32, y f32, w f32, h f32, argb u32) {

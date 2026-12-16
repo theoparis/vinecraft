@@ -178,3 +178,20 @@ pub fn (b BlockInfo) opacity() u8 {
 	if b.flags & (bf_leaves | bf_plant) != 0 { return 1 }
 	return 1
 }
+
+pub struct BlockMeta {
+pub:
+	flags       u32
+	opacity     u8
+	emit        u8
+	fluid_depth u8
+	tint        Tint
+	is_lava     bool
+	is_water    bool
+}
+
+pub fn (m BlockMeta) solid() bool { return m.flags & bf_solid != 0 }
+
+pub fn (m BlockMeta) opaque() bool { return m.flags & bf_opaque != 0 }
+
+pub fn (m BlockMeta) liquid() bool { return m.flags & bf_liquid != 0 }

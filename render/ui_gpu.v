@@ -15,6 +15,9 @@ mut:
 	pipeline_array gfx.Pipeline
 	sampler        gfx.Sampler
 	white          gfx.Image
+	buf            gfx.Buffer
+	buf_cap        int
+	staging        []UiVertex
 }
 
 fn ui_pipeline(array bool) (gfx.Shader, gfx.Pipeline) {
@@ -53,7 +56,19 @@ pub fn new_ui_gpu() UiGpu {
 	pixels := [u8(255), 255, 255, 255]!
 	mut desc := gfx.ImageDesc{ width: 1, height: 1, pixel_format: .rgba8 }
 	desc.data.subimage[0][0] = gfx.Range{ ptr: unsafe { &pixels[0] }, size: 4 }
-	return UiGpu{ shader_2d: sh2, shader_array: sha, pipeline_2d: p2, pipeline_array: pa, sampler: sampler, white: gfx.make_image(&desc) }
+	init_cap := 16384
+	buf := gfx.make_buffer(&gfx.BufferDesc{ size: u32(init_cap * int(sizeof(UiVertex))), usage: .stream })
+	return UiGpu{
+		shader_2d:      sh2
+		shader_array:   sha
+		pipeline_2d:    p2
+		pipeline_array: pa
+		sampler:        sampler
+		white:          gfx.make_image(&desc)
+		buf:            buf
+		buf_cap:        init_cap
+		staging:        []UiVertex{cap: init_cap}
+	}
 }
 
 pub fn ui_texture(img assets.Image) UiTexture {
@@ -64,14 +79,33 @@ pub fn ui_texture(img assets.Image) UiTexture {
 }
 
 // Called inside an active Sokol pass after Ui.begin and drawing commands.
-pub fn (gpu &UiGpu) draw(ui &Ui) {
-	for batch in ui.batches {
+pub fn (mut gpu UiGpu) draw(ui &Ui) {
+	if ui.batch_count == 0 { return }
+	gpu.staging.clear()
+	for i in 0 .. ui.batch_count {
+		batch := ui.batches[i]
 		if batch.vertices.len == 0 { continue }
-		data := gfx.Range{ ptr: batch.vertices.data, size: u32(batch.vertices.len * int(sizeof(UiVertex))) }
-		buf := gfx.make_buffer(&gfx.BufferDesc{ size: data.size, data: data })
-		mut bind := gfx.Bindings{}
-		bind.vertex_buffers[0] = buf
-		bind.fs.samplers[0] = gpu.sampler
+		gpu.staging << batch.vertices
+	}
+	if gpu.staging.len == 0 { return }
+	if gpu.staging.len > gpu.buf_cap {
+		mut new_cap := gpu.buf_cap
+		for new_cap < gpu.staging.len { new_cap *= 2 }
+		gfx.destroy_buffer(gpu.buf)
+		gpu.buf = gfx.make_buffer(&gfx.BufferDesc{ size: u32(new_cap * int(sizeof(UiVertex))), usage: .stream })
+		gpu.buf_cap = new_cap
+	}
+	data := gfx.Range{ ptr: gpu.staging.data, size: u32(gpu.staging.len * int(sizeof(UiVertex))) }
+	gfx.update_buffer(gpu.buf, &data)
+	size := [ui.width, ui.height]!
+	size_range := gfx.Range{ ptr: unsafe { &size[0] }, size: 8 }
+	mut bind := gfx.Bindings{}
+	bind.vertex_buffers[0] = gpu.buf
+	bind.fs.samplers[0] = gpu.sampler
+	mut offset := 0
+	for i in 0 .. ui.batch_count {
+		batch := ui.batches[i]
+		if batch.vertices.len == 0 { continue }
 		bind.fs.images[0] = if batch.mode == .solid {
 			gpu.white
 		} else {
@@ -79,14 +113,14 @@ pub fn (gpu &UiGpu) draw(ui &Ui) {
 		}
 		gfx.apply_pipeline(if batch.mode == .atlas { gpu.pipeline_array } else { gpu.pipeline_2d })
 		gfx.apply_bindings(&bind)
-		size := [ui.width, ui.height]!
-		gfx.apply_uniforms(.vs, 0, &gfx.Range{ ptr: unsafe { &size[0] }, size: 8 })
-		gfx.draw(0, batch.vertices.len, 1)
-		gfx.destroy_buffer(buf)
+		gfx.apply_uniforms(.vs, 0, &size_range)
+		gfx.draw(offset, batch.vertices.len, 1)
+		offset += batch.vertices.len
 	}
 }
 
 pub fn (mut gpu UiGpu) free() {
+	gfx.destroy_buffer(gpu.buf)
 	gfx.destroy_pipeline(gpu.pipeline_2d)
 	gfx.destroy_pipeline(gpu.pipeline_array)
 	gfx.destroy_shader(gpu.shader_2d)

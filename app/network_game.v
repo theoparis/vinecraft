@@ -44,15 +44,27 @@ fn (mut g Game) apply_chunk_event(ev network.ChunkEvent) {
 	offset := if ev.sections.len == 16 { 4 } else { 0 }
 	for si, states in ev.sections {
 		target := si + offset
-		if target < 0 || target >= blocks.num_subs {
+		if target < 0 || target >= blocks.num_subs || states.len == 0 {
 			continue
 		}
 		mut out := []blocks.BlockId{len: 4096}
 		mut any_nonzero := false
+		mut last_state := i32(-1)
+		mut last_id := blocks.BlockId(0)
 		for i, state in states {
-			id := g.java_block_id(int(state))
-			out[i] = id
+			if state == 0 {
+				continue
+			}
+			id := if state == last_state {
+				last_id
+			} else {
+				mapped := g.java_block_id(int(state))
+				last_state = state
+				last_id = mapped
+				mapped
+			}
 			if id != 0 {
+				out[i] = id
 				any_nonzero = true
 			}
 		}
@@ -63,6 +75,25 @@ fn (mut g Game) apply_chunk_event(ev network.ChunkEvent) {
 		}
 	}
 	g.world.put_chunk(ev.x, ev.z, sections)
+}
+
+fn (mut g Game) apply_time_event(event network.TimeEvent) {
+	if !event.has_clock {
+		return
+	}
+	old_visual := f64(g.ticks) + g.tick_accum + g.time_drift
+	g.ticks = event.time_of_day
+	g.tick_accum = f64(event.partial_tick)
+	g.time_rate = event.rate
+	g.frozen = event.rate == 0
+	new_base := f64(g.ticks) + g.tick_accum
+	diff := old_visual - new_base
+	if g.network_has_time && g.screen != .loading && !g.frozen && math.abs(diff) <= 40.0 {
+		g.time_drift = diff
+	} else {
+		g.time_drift = 0
+	}
+	g.network_has_time = true
 }
 
 fn (mut g Game) apply_block_state(x int, y int, z int, state_id int) {
@@ -82,14 +113,12 @@ fn (mut g Game) push_network_chat(message string) {
 }
 
 fn (mut g Game) drain_network_events() {
-	defer {
-		g.network_mutex.unlock()
-	}
 	g.network_mutex.@lock()
 	events := g.network_events.clone()
 	g.network_events.clear()
 	error_text := g.network_error
 	g.network_error = ''
+	g.network_mutex.unlock()
 	if error_text != '' {
 		g.last_error = 'server: ${error_text}'
 		g.quit_requested = true
@@ -132,7 +161,7 @@ fn (mut g Game) drain_network_events() {
 				}
 			}
 			network.TimeEvent {
-				g.ticks = event.time_of_day
+				g.apply_time_event(event)
 			}
 			network.HealthEvent {
 				if event.health < g.health {

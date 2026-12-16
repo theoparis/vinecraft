@@ -7,6 +7,7 @@ pub struct Registry {
 mut:
 	mutex     sync.Mutex
 	infos     []BlockInfo
+	metas     []BlockMeta
 	by_key    map[string]BlockId
 	defaults  map[string]BlockId
 	defs      map[string]BlockDef
@@ -164,9 +165,22 @@ fn (mut r Registry) add(name string, input StateMap) BlockId {
 	derive_shape(mut bi)
 	id := BlockId(r.infos.len)
 	r.infos << bi
+	r.metas << make_meta(bi)
 	r.by_key[key] = id
 	if name !in r.defaults { r.defaults[name] = id }
 	return id
+}
+
+fn make_meta(bi BlockInfo) BlockMeta {
+	return BlockMeta{
+		flags:       bi.flags
+		opacity:     bi.opacity()
+		emit:        bi.emit
+		fluid_depth: bi.fluid_depth
+		tint:        bi.tint
+		is_lava:     bi.name.ends_with('lava')
+		is_water:    bi.name.contains('water')
+	}
 }
 
 pub fn (mut r Registry) lookup_or_register(name string, states StateMap) BlockId {
@@ -249,6 +263,7 @@ fn (mut r Registry) add_java(name string, props []JavaProp) BlockId {
 	derive_shape(mut bi)
 	id := BlockId(r.infos.len)
 	r.infos << bi
+	r.metas << make_meta(bi)
 	r.by_key[key] = id
 	if reg_name !in r.defaults {
 		r.defaults[reg_name] = id
@@ -274,6 +289,25 @@ pub fn (r &Registry) info(id BlockId) BlockInfo {
 	rr.mutex.@lock()
 	defer { rr.mutex.unlock() }
 	return rr.infos[int(id)]
+}
+
+pub fn (r &Registry) meta(id BlockId) BlockMeta {
+	mut rr := unsafe { &Registry(r) }
+	rr.mutex.@lock()
+	defer { rr.mutex.unlock() }
+	return rr.metas[int(id)]
+}
+
+pub fn (r &Registry) copy_metas(mut dst []BlockMeta) {
+	mut rr := unsafe { &Registry(r) }
+	rr.mutex.@lock()
+	n := rr.metas.len
+	if dst.len < n {
+		for i in dst.len .. n {
+			dst << rr.metas[i]
+		}
+	}
+	rr.mutex.unlock()
 }
 
 pub fn (r &Registry) count() int {

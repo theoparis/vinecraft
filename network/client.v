@@ -70,6 +70,9 @@ mut:
 	crypto       &CryptoState = unsafe { nil }
 	access_token string
 	write_mutex  sync.Mutex
+	read_buf     []u8
+	read_pos     int
+	read_end     int
 }
 
 pub fn (c &ClientConnection) close() {

@@ -13,14 +13,15 @@ pub const east = 5
 
 pub struct BakedQuad {
 pub mut:
-	pos      [4][3]f32
-	uv       [4][2]f32
-	layer    u16
-	cull     i8   = -1
-	dir      i8   = 1
-	tint     i8   = -1
-	shade    bool = true
-	boundary bool
+	pos        [4][3]f32
+	uv         [4][2]f32
+	layer      u16
+	cull       i8   = -1
+	dir        i8   = 1
+	tint       i8   = -1
+	shade      bool = true
+	boundary   bool
+	opaque_tex bool
 }
 
 pub struct Alt {
@@ -122,20 +123,23 @@ mut:
 
 pub struct BlockModels {
 mut:
-	packs      &assets.PackStack = unsafe { nil }
-	registry   &blocks.Registry  = unsafe { nil }
-	tile       int               = 16
-	cap_layers int               = 1024
-	pixels     []u8
-	anim       []f32
-	layer_ids  map[string]u16
-	water      u16
-	lava       u16
-	tints      [6][256]u32
-	models     map[string]Model
-	states     map[string]BlockState
-	table      map[u16]BakedBlock
-	mutex      sync.Mutex
+	packs        &assets.PackStack = unsafe { nil }
+	registry     &blocks.Registry  = unsafe { nil }
+	tile         int               = 16
+	cap_layers   int               = 1024
+	pixels       []u8
+	anim         []f32
+	layer_opaque []bool
+	layer_ids    map[string]u16
+	water        u16
+	lava         u16
+	tints        [6][256]u32
+	models       map[string]Model
+	states       map[string]BlockState
+	baked_list   []&BakedBlock
+	icon_cache   []Icon
+	has_icon     []bool
+	mutex        sync.Mutex
 }
 
 fn strip_ns(s string) string { return if s.starts_with('minecraft:') { s[10..] } else { s } }

@@ -45,6 +45,8 @@ pub mut:
 	selected                   int
 	radius                     int = 10
 	ticks                      i64 = 1000
+	time_rate                  f32 = 1
+	time_drift                 f64
 	frozen                     bool
 	show_debug_info            bool
 	show_hud                   bool = true
@@ -77,6 +79,7 @@ pub mut:
 	network_error              string
 	network_closing            bool
 	network_has_position       bool
+	network_has_time           bool
 	network_player_loaded_sent bool
 	network_move_accum         f64
 	network_last_x             f64
@@ -174,7 +177,15 @@ pub fn (mut g Game) select_slot(slot int) {
 	g.name_timer = 2
 }
 
-pub fn (mut g Game) set_time(ticks i64) { g.ticks = ticks }
+pub fn (g &Game) time_of_day() render.TimeOfDay {
+	return render.TimeOfDay{ ticks: g.ticks, partial: g.tick_accum + g.time_drift }
+}
+
+pub fn (mut g Game) set_time(ticks i64) {
+	g.ticks = ticks
+	g.tick_accum = 0
+	g.time_drift = 0
+}
 
 pub fn (mut g Game) freeze_time() { g.frozen = true }
 
@@ -314,11 +325,19 @@ pub fn (mut g Game) update(dt f64, now f64, input gameplay.MoveInput, left bool,
 		}
 	}
 	if g.update_accum > 0.2 { g.update_accum = 0 }
-	if !g.frozen {
-		g.tick_accum += dt * 20
-		whole := i64(g.tick_accum)
-		g.ticks += whole
-		g.tick_accum -= whole
+	if !g.frozen && g.time_rate != 0 {
+		g.tick_accum += dt * 20.0 * f64(g.time_rate)
+		whole := i64(math.floor(g.tick_accum))
+		if whole != 0 {
+			g.ticks += whole
+			g.tick_accum -= f64(whole)
+		}
+	}
+	if g.time_drift != 0 {
+		g.time_drift *= math.exp(-dt * 4.0)
+		if math.abs(g.time_drift) < 0.001 {
+			g.time_drift = 0
+		}
 	}
 	eye := g.player_state.eye()
 	g.camera.pos = render.Vec3d{ x: eye.x, y: eye.y, z: eye.z }

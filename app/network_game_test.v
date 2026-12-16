@@ -207,3 +207,59 @@ fn test_network_game_loads_server_world() ! {
 	result := <-results
 	assert result == 'ok', result
 }
+
+fn test_day_night_cycle_smooth_and_no_reset() {
+	mut g := &Game{
+		screen:        .playing
+		spawn_pending: false
+		ticks:         6000
+	}
+	// Initial server sync sets time and rate.
+	g.apply_time_event(network.TimeEvent{
+		world_age:    100
+		time_of_day:  1000
+		partial_tick: 0.25
+		rate:         1.0
+		has_clock:    true
+	})
+	assert g.ticks == 1000
+	assert !g.frozen
+	a0 := g.time_of_day().sun_angle()
+
+	// Advance by a small sub-tick frame (1/120 s = 1/6 tick) — angle must change smoothly.
+	g.tick_accum += (1.0 / 120.0) * 20.0
+	a1 := g.time_of_day().sun_angle()
+	assert a1 > a0
+
+	// Periodic sync with has_clock == false (26.1+ empty clock map) must NOT reset time.
+	g.apply_time_event(network.TimeEvent{
+		world_age:   120
+		time_of_day: 0
+		has_clock:   false
+	})
+	assert g.ticks == 1000
+	assert g.time_of_day().sun_angle() == a1
+
+	// Small drift update should not cause a sudden visual snap.
+	before := g.time_of_day().exact_ticks()
+	g.apply_time_event(network.TimeEvent{
+		world_age:    120
+		time_of_day:  1000
+		partial_tick: 0.0
+		rate:         1.0
+		has_clock:    true
+	})
+	after := g.time_of_day().exact_ticks()
+	assert after > before - 0.001 && after < before + 0.001
+
+	// Frozen clock (rate == 0) stops local advancement.
+	g.apply_time_event(network.TimeEvent{
+		world_age:   140
+		time_of_day: 6000
+		rate:        0.0
+		has_clock:   true
+	})
+	assert g.ticks == 6000
+	assert g.frozen
+	assert g.time_of_day().exact_ticks() == 6000.0
+}

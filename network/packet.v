@@ -23,11 +23,33 @@ fn build_packet(packet_id i32, payload []u8) []u8 {
 fn (mut c ClientConnection) read_wire_exact(mut buf []u8) ! {
 	mut offset := 0
 	for offset < buf.len {
-		n := c.connection.read(mut buf[offset..])!
+		if c.read_pos < c.read_end {
+			avail := c.read_end - c.read_pos
+			need := buf.len - offset
+			take := if avail < need { avail } else { need }
+			unsafe { vmemcpy(&buf[offset], &c.read_buf[c.read_pos], take) }
+			c.read_pos += take
+			offset += take
+			continue
+		}
+		need := buf.len - offset
+		if need >= 4096 {
+			n := c.connection.read(mut buf[offset..])!
+			if n <= 0 {
+				return error('connection closed by server')
+			}
+			offset += n
+			continue
+		}
+		if c.read_buf.len == 0 {
+			c.read_buf = []u8{len: 65536}
+		}
+		n := c.connection.read(mut c.read_buf)!
 		if n <= 0 {
 			return error('connection closed by server')
 		}
-		offset += n
+		c.read_pos = 0
+		c.read_end = n
 	}
 	if c.crypto != unsafe { nil } {
 		c.crypto.decrypt(mut buf)
@@ -35,9 +57,23 @@ fn (mut c ClientConnection) read_wire_exact(mut buf []u8) ! {
 }
 
 fn (mut c ClientConnection) read_wire_byte() !u8 {
-	mut buf := []u8{len: 1}
-	c.read_wire_exact(mut buf)!
-	return buf[0]
+	if c.read_pos >= c.read_end {
+		if c.read_buf.len == 0 {
+			c.read_buf = []u8{len: 65536}
+		}
+		n := c.connection.read(mut c.read_buf)!
+		if n <= 0 {
+			return error('connection closed by server')
+		}
+		c.read_pos = 0
+		c.read_end = n
+	}
+	b := c.read_buf[c.read_pos]
+	c.read_pos++
+	if c.crypto != unsafe { nil } {
+		return c.crypto.decrypt_byte(b)
+	}
+	return b
 }
 
 fn (mut c ClientConnection) read_wire_varint(max_bytes int) !i32 {
@@ -100,22 +136,21 @@ pub fn (mut c ClientConnection) read_packet() !Packet {
 	}
 	mut raw := []u8{len: packet_len}
 	c.read_wire_exact(mut raw)!
-	mut data := raw.clone()
+	mut data := unsafe { raw }
 	if c.compression_threshold >= 0 {
 		mut framed := new_packet_reader(raw)
 		data_len := int(framed.read_varint()!)
-		rest := raw[framed.pos..].clone()
 		if data_len == 0 {
-			data = rest.clone()
+			data = unsafe { raw[framed.pos..] }
 		} else {
 			if data_len < 0 || data_len > max_packet_size {
 				return error('invalid uncompressed packet length ${data_len}')
 			}
-			decompressed := zlib.decompress(rest)!
+			decompressed := zlib.decompress(unsafe { raw[framed.pos..] })!
 			if decompressed.len != data_len {
 				return error('decompressed packet length mismatch: expected ${data_len}, got ${decompressed.len}')
 			}
-			data = decompressed.clone()
+			data = unsafe { decompressed }
 		}
 	}
 	mut reader := new_packet_reader(data)
@@ -125,6 +160,6 @@ pub fn (mut c ClientConnection) read_packet() !Packet {
 	}
 	return Packet{
 		id:      packet_id
-		payload: data[reader.pos..].clone()
+		payload: unsafe { data[reader.pos..] }
 	}
 }
