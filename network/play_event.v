@@ -73,19 +73,62 @@ pub:
 	mode int
 }
 
+pub struct ContainerContentEvent {
+pub:
+	window_id int
+	state_id  int
+	items     []NetItemStack
+	carried   NetItemStack
+}
+
+pub struct ContainerSlotEvent {
+pub:
+	window_id int
+	state_id  int
+	slot      int
+	item      NetItemStack
+}
+
+pub struct SetHeldSlotEvent {
+pub:
+	slot int
+}
+
+pub struct SetCursorItemEvent {
+pub:
+	item NetItemStack
+}
+
+pub struct SetPlayerInventoryEvent {
+pub:
+	slot int
+	item NetItemStack
+}
+
+pub struct BlockChangedAckEvent {
+pub:
+	sequence int
+}
+
 pub struct DisconnectEvent {
 pub:
 	reason string
 }
 
-pub type PlayEvent = BlockUpdateEvent
+pub type PlayEvent = BlockChangedAckEvent
+	| BlockUpdateEvent
 	| ChatEvent
 	| ChunkEvent
 	| ChunkUnloadEvent
+	| ContainerContentEvent
+	| ContainerSlotEvent
 	| DisconnectEvent
 	| GameModeEvent
 	| HealthEvent
 	| NoEvent
 	| PositionEvent
 	| SectionBlocksEvent
+	| SetCursorItemEvent
+	| SetHeldSlotEvent
+	| SetPlayerInventoryEvent
 	| TimeEvent

@@ -60,7 +60,7 @@ fn draw_food_sprite(mut ui render.Ui, gui render.GuiAssets, x f32, y f32, fill i
 	}
 }
 
-pub fn draw_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut block_models models.BlockModels, atlas u32, stats render.RenderStats, mut input Input, catalog CreativeCatalog, now f64) {
+pub fn draw_ui(mut ui render.Ui, mut gui render.GuiAssets, mut g Game, mut block_models models.BlockModels, atlas u32, stats render.RenderStats, mut input Input, catalog CreativeCatalog, now f64) {
 	w := ui.width
 	h := ui.height
 	mode := g.player_state.game_mode
@@ -103,7 +103,7 @@ pub fn draw_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut block_mod
 				if !stack.empty() {
 					ix := hx + 3 + f32(n * 20)
 					iy := hy + 3
-					ui.block_icon(stack.id, ix, iy, 16, atlas, g.registry, mut block_models)
+					ui.item_or_block_icon(mut gui, stack.id, ix, iy, 16, atlas, g.registry, mut block_models)
 					if !mode.is_creative() && stack.count > 1 {
 						draw_stack_count(mut ui, ix - 1, iy - 1, stack.count)
 					}
@@ -215,7 +215,7 @@ pub fn draw_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut block_mod
 	gx := input.mouse_x / ui.scale
 	gy := input.mouse_y / ui.scale
 	if g.screen == .inventory {
-		draw_inventory_ui(mut ui, gui, mut g, mut block_models, atlas, mut input.inv_ui, catalog, gx, gy, now)
+		draw_inventory_ui(mut ui, mut gui, mut g, mut block_models, atlas, mut input.inv_ui, catalog, gx, gy, now)
 	}
 	if g.screen == .playing && input.inv_ui.gamemode_switcher {
 		draw_gamemode_switcher(mut ui, gui, g, mut block_models, atlas, input.inv_ui.switcher_index)

@@ -2,6 +2,7 @@ module app
 
 import net
 import time
+import vinecraft.blocks
 import vinecraft.cli
 import vinecraft.gameplay
 import vinecraft.network
@@ -262,4 +263,43 @@ fn test_day_night_cycle_smooth_and_no_reset() {
 	assert g.ticks == 6000
 	assert g.frozen
 	assert g.time_of_day().exact_ticks() == 6000.0
+}
+
+fn test_network_inventory_sync_and_slot_mapping() ! {
+	reg := blocks.new_registry()
+	items := blocks.load_java_item_table(777)!
+	stone_item_id := items.id('stone')
+	dirt_item_id := items.id('dirt')
+	assert stone_item_id > 0 && dirt_item_id > 0
+
+	mut client := &network.ClientConnection{
+		connection:       unsafe { nil }
+		protocol_version: 777
+		java_items:       items
+	}
+	mut g := &Game{
+		registry:       reg
+		network_client: client
+	}
+
+	// Window 0 slot 36 maps to hotbar 0, slot 9 maps to main 9, slot 45 maps to offhand.
+	assert player_container_slot(0) == 36
+	assert player_container_slot(8) == 44
+	assert player_container_slot(9) == 9
+
+	g.apply_container_slot(0, 36, network.NetItemStack{ item_id: stone_item_id, count: 16 })
+	g.apply_container_slot(0, 9, network.NetItemStack{ item_id: dirt_item_id, count: 8 })
+	g.apply_container_slot(0, 45, network.NetItemStack{ item_id: stone_item_id, count: 1 })
+	g.apply_container_slot(-1, -1, network.NetItemStack{ item_id: dirt_item_id, count: 3 })
+
+	stone_id := reg.find('stone')
+	dirt_id := reg.find('dirt')
+	assert g.inventory.slots[0].id == stone_id && g.inventory.slots[0].count == 16
+	assert g.inventory.slots[9].id == dirt_id && g.inventory.slots[9].count == 8
+	assert g.inventory.offhand.id == stone_id && g.inventory.offhand.count == 1
+	assert g.inventory.cursor.id == dirt_id && g.inventory.cursor.count == 3
+
+	// Round-trip back to NetItemStack.
+	net_back := g.stack_to_net_item(g.inventory.slots[0])
+	assert net_back.item_id == stone_item_id && net_back.count == 16
 }

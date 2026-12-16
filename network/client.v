@@ -66,13 +66,17 @@ pub mut:
 	world_age             i64
 	logged_in_play        bool
 	java_blocks           blocks.JavaBlockTable
+	java_items            blocks.JavaItemTable
+	container_state_id    int
+	held_slot             int
 mut:
-	crypto       &CryptoState = unsafe { nil }
-	access_token string
-	write_mutex  sync.Mutex
-	read_buf     []u8
-	read_pos     int
-	read_end     int
+	crypto         &CryptoState = unsafe { nil }
+	access_token   string
+	write_mutex    sync.Mutex
+	read_buf       []u8
+	read_pos       int
+	read_end       int
+	block_sequence i32
 }
 
 pub fn (c &ClientConnection) close() {
@@ -86,6 +90,14 @@ pub fn (c &ClientConnection) free() {
 
 pub fn (c &ClientConnection) java_block_state(state_id int) ?blocks.JavaBlockState {
 	return c.java_blocks.state(state_id)
+}
+
+pub fn (c &ClientConnection) java_item_name(item_id int) string {
+	return c.java_items.name(item_id)
+}
+
+pub fn (c &ClientConnection) java_item_id(name string) int {
+	return c.java_items.id(name)
 }
 
 pub fn new(addr string) !&ClientConnection {
@@ -130,6 +142,9 @@ pub fn connect(addr string, config ConnectConfig) !&ClientConnection {
 	java_blocks := blocks.load_java_block_table(protocol) or {
 		return error('failed to load Java block registry: ${err.msg()}')
 	}
+	java_items := blocks.load_java_item_table(protocol) or {
+		return error('failed to load Java item registry: ${err.msg()}')
+	}
 
 	identity := resolve_identity(config)!
 	connection := net.dial_tcp(address) or {
@@ -145,6 +160,7 @@ pub fn connect(addr string, config ConnectConfig) !&ClientConnection {
 		protocol_version: protocol
 		state:            .handshaking
 		java_blocks:      java_blocks
+		java_items:       java_items
 		profile:          GameProfile{
 			uuid: identity.uuid
 			name: identity.username

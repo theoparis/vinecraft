@@ -280,6 +280,87 @@ fn (mut c ClientConnection) handle_set_health(payload []u8) !HealthEvent {
 	}
 }
 
+fn (mut c ClientConnection) handle_container_set_content(payload []u8) !ContainerContentEvent {
+	mut r := new_packet_reader(payload)
+	window_id := read_container_id(mut r, c.protocol_version, false)!
+	state_id := int(r.read_varint()!)
+	count := int(r.read_varint()!)
+	if count < 0 || count > 256 {
+		return error('invalid container slot count ${count}')
+	}
+	if window_id == 0 {
+		c.container_state_id = state_id
+	}
+	mut items := []NetItemStack{cap: count}
+	mut aligned := true
+	for _ in 0 .. count {
+		stack, ok := decode_slot(mut r, c.protocol_version)!
+		items << stack
+		if !ok {
+			aligned = false
+			break
+		}
+	}
+	mut carried := NetItemStack{}
+	if aligned && r.remaining() > 0 {
+		carried = decode_slot_single(mut r, c.protocol_version) or { NetItemStack{} }
+	}
+	return ContainerContentEvent{
+		window_id: window_id
+		state_id:  state_id
+		items:     items
+		carried:   carried
+	}
+}
+
+fn (mut c ClientConnection) handle_container_set_slot(payload []u8) !ContainerSlotEvent {
+	mut r := new_packet_reader(payload)
+	window_id := read_container_id(mut r, c.protocol_version, true)!
+	state_id := int(r.read_varint()!)
+	slot := int(r.read_i16()!)
+	item := decode_slot_single(mut r, c.protocol_version)!
+	if window_id == 0 {
+		c.container_state_id = state_id
+	}
+	return ContainerSlotEvent{
+		window_id: window_id
+		state_id:  state_id
+		slot:      slot
+		item:      item
+	}
+}
+
+fn (mut c ClientConnection) handle_set_held_slot(payload []u8) !SetHeldSlotEvent {
+	mut r := new_packet_reader(payload)
+	slot := if c.protocol_version >= 769 {
+		int(r.read_varint()!)
+	} else {
+		int(i8(r.read_u8()!))
+	}
+	c.held_slot = slot
+	return SetHeldSlotEvent{
+		slot: slot
+	}
+}
+
+fn (mut c ClientConnection) handle_set_cursor_item(payload []u8) !SetCursorItemEvent {
+	mut r := new_packet_reader(payload)
+	item := decode_slot_single(mut r, c.protocol_version)!
+	return SetCursorItemEvent{
+		item: item
+	}
+}
+
+fn (mut c ClientConnection) handle_set_player_inventory(payload []u8) !SetPlayerInventoryEvent {
+	mut r := new_packet_reader(payload)
+	slot := int(r.read_varint()!)
+	item := decode_slot_single(mut r, c.protocol_version)!
+	return SetPlayerInventoryEvent{
+		slot: slot
+		item: item
+	}
+}
+
 fn (mut c ClientConnection) process_play_packet(pkt Packet) !PlayEvent {
 	ids := play_ids(c.protocol_version)
 	batch_finished, _, batch_received := chunk_batch_ids(c.protocol_version)
@@ -319,6 +400,31 @@ fn (mut c ClientConnection) process_play_packet(pkt Packet) !PlayEvent {
 	}
 	if pkt.id == ids.section_blocks_update {
 		event := c.handle_section_blocks(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if pkt.id == ids.block_changed_ack {
+		mut r := new_packet_reader(pkt.payload)
+		seq := int(r.read_varint()!)
+		return PlayEvent(BlockChangedAckEvent{ sequence: seq })
+	}
+	if pkt.id == ids.container_set_content {
+		event := c.handle_container_set_content(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if pkt.id == ids.container_set_slot {
+		event := c.handle_container_set_slot(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if pkt.id == ids.set_held_slot {
+		event := c.handle_set_held_slot(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if ids.set_cursor_item >= 0 && pkt.id == ids.set_cursor_item {
+		event := c.handle_set_cursor_item(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if ids.set_player_inventory >= 0 && pkt.id == ids.set_player_inventory {
+		event := c.handle_set_player_inventory(pkt.payload)!
 		return PlayEvent(event)
 	}
 	if pkt.id == ids.system_chat {
@@ -413,17 +519,24 @@ pub fn (mut c ClientConnection) send_player_move(x f64, y f64, z f64, yaw_deg f3
 	}
 }
 
+fn (mut c ClientConnection) next_block_sequence() i32 {
+	c.block_sequence++
+	return c.block_sequence
+}
+
 pub fn (mut c ClientConnection) send_player_action(status int, x int, y int, z int, face int) ! {
 	ids := play_ids(c.protocol_version)
+	seq := if status <= 2 { c.next_block_sequence() } else { i32(0) }
 	mut payload := encode_varint(i32(status))
 	payload << encode_position(x, y, z)
 	payload << u8(face)
-	payload << encode_varint(0) // block change sequence
+	payload << encode_varint(seq)
 	c.send_packet(ids.sb_player_action, payload)!
 }
 
 pub fn (mut c ClientConnection) send_use_item_on(x int, y int, z int, face int, cursor_x f32, cursor_y f32, cursor_z f32) ! {
 	ids := play_ids(c.protocol_version)
+	seq := c.next_block_sequence()
 	mut payload := encode_varint(0) // main hand
 	payload << encode_position(x, y, z)
 	payload << encode_varint(i32(face))
@@ -434,6 +547,65 @@ pub fn (mut c ClientConnection) send_use_item_on(x int, y int, z int, face int, 
 	if c.protocol_version >= 768 {
 		payload << u8(0) // world border hit
 	}
-	payload << encode_varint(0) // sequence
+	payload << encode_varint(seq)
 	c.send_packet(ids.sb_use_item_on, payload)!
+}
+
+pub fn (mut c ClientConnection) send_swing(hand int) ! {
+	ids := play_ids(c.protocol_version)
+	if ids.sb_swing >= 0 {
+		c.send_packet(ids.sb_swing, encode_varint(i32(hand)))!
+	}
+}
+
+pub fn (mut c ClientConnection) send_set_carried_item(slot int) ! {
+	ids := play_ids(c.protocol_version)
+	c.held_slot = slot
+	c.send_packet(ids.sb_set_carried_item, encode_i16(i16(slot)))!
+}
+
+pub fn (mut c ClientConnection) send_set_creative_slot(slot int, item NetItemStack) ! {
+	ids := play_ids(c.protocol_version)
+	mut payload := encode_i16(i16(slot))
+	payload << encode_slot(item, c.protocol_version)
+	c.send_packet(ids.sb_set_creative_slot, payload)!
+}
+
+pub fn (mut c ClientConnection) send_container_click(window_id int, state_id int, slot int, button int, mode int, changed []ChangedSlot, carried NetItemStack) ! {
+	ids := play_ids(c.protocol_version)
+	mut payload := encode_container_id(window_id, c.protocol_version)
+	payload << encode_varint(i32(state_id))
+	payload << encode_i16(i16(slot))
+	payload << u8(i8(button))
+	payload << encode_varint(i32(mode))
+	payload << encode_varint(i32(changed.len))
+	for ch in changed {
+		payload << encode_i16(ch.slot)
+		if c.protocol_version >= 770 {
+			payload << encode_hashed_slot(ch.item)
+		} else {
+			payload << encode_slot(ch.item, c.protocol_version)
+		}
+	}
+	if c.protocol_version >= 770 {
+		payload << encode_hashed_slot(carried)
+	} else {
+		payload << encode_slot(carried, c.protocol_version)
+	}
+	c.send_packet(ids.sb_container_click, payload)!
+}
+
+pub fn (mut c ClientConnection) send_container_close(window_id int) ! {
+	ids := play_ids(c.protocol_version)
+	c.send_packet(ids.sb_container_close, encode_container_id(window_id, c.protocol_version))!
+}
+
+pub fn (mut c ClientConnection) send_pick_item_from_block(x int, y int, z int, include_data bool) ! {
+	ids := play_ids(c.protocol_version)
+	if ids.sb_pick_item_from_block < 0 {
+		return
+	}
+	mut payload := encode_position(x, y, z)
+	payload << u8(if include_data { 1 } else { 0 })
+	c.send_packet(ids.sb_pick_item_from_block, payload)!
 }
