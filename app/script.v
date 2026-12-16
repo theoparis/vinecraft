@@ -22,6 +22,7 @@ mut:
 	freeze_time()
 	toggle_inventory()
 	set_game_mode(mode gameplay.GameMode)
+	set_camera_mode(mode gameplay.CameraMode)
 	set_radius(radius int)
 	save()
 	show_debug()
@@ -206,6 +207,16 @@ pub fn (mut s Script) advance(mut host ScriptHost, now f64, screenshot_pending b
 				if s.movement_frames > 0 { return none }
 			}
 			'inv' { host.toggle_inventory() }
+			'camera' {
+				if a.len > 1 {
+					match a[1] {
+						'first' { host.set_camera_mode(.first_person) }
+						'back' { host.set_camera_mode(.third_person_back) }
+						'front' { host.set_camera_mode(.third_person_front) }
+						else {}
+					}
+				}
+			}
 			'gamemode' {
 				if a.len > 1 {
 					if mode := gameplay.parse_game_mode(a[1]) {

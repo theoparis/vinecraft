@@ -36,7 +36,9 @@ pub mut:
 	registry                   &blocks.Registry    = unsafe { nil }
 	generator                  &worldgen.WorldGen  = unsafe { nil }
 	player_state               gameplay.Player
+	entities                   gameplay.EntityWorld
 	camera                     render.Camera
+	camera_mode                gameplay.CameraMode = .first_person
 	hit                        gameplay.RayHit
 	updates                    gameplay.BlockUpdates
 	script                     Script
@@ -149,11 +151,20 @@ pub fn (mut g Game) set_game_mode(mode gameplay.GameMode) {
 	g.toast_timer = 2
 }
 
+pub fn (mut g Game) toggle_camera() {
+	g.camera_mode = g.camera_mode.next()
+}
+
+pub fn (mut g Game) set_camera_mode(mode gameplay.CameraMode) {
+	g.camera_mode = mode
+}
+
 pub fn (mut g Game) break_block() {
 	mode := g.player_state.game_mode
 	if !mode.can_modify_blocks() {
 		return
 	}
+	g.player_state.trigger_swing()
 	if g.network_client != unsafe { nil } {
 		if !g.hit.hit { return }
 		mut client := g.network_client
@@ -187,6 +198,7 @@ pub fn (mut g Game) place_block() {
 	if !mode.can_modify_blocks() {
 		return
 	}
+	g.player_state.trigger_swing()
 	if g.network_client != unsafe { nil } {
 		if !g.hit.hit { return }
 		cx := f32(g.hit.point.x - math.floor(g.hit.point.x))
@@ -433,18 +445,55 @@ pub fn (mut g Game) update(dt f64, now f64, input gameplay.MoveInput, left bool,
 			g.time_drift = 0
 		}
 	}
+	g.entities.update(dt)
 	eye := g.player_state.eye()
-	g.camera.pos = render.Vec3d{ x: eye.x, y: eye.y, z: eye.z }
-	g.camera.yaw = g.player_state.yaw
-	g.camera.pitch = g.player_state.pitch
+	pf := gameplay.Vec3{
+		x: -math.sin(f64(g.player_state.yaw)) * math.cos(f64(g.player_state.pitch))
+		y: -math.sin(f64(g.player_state.pitch))
+		z: math.cos(f64(g.player_state.yaw)) * math.cos(f64(g.player_state.pitch))
+	}
 	g.camera.aspect = f32(width) / f32(if height > 0 { height } else { 1 })
 	g.camera.fovy = f32((70 + if g.player_state.sprinting { 6 } else { 0 }) * math.pi / 180)
 	g.camera.zfar = f32(math.max(160, g.radius * 32))
-	f := g.camera.forward()
+	match g.camera_mode {
+		.first_person {
+			g.camera.pos = render.Vec3d{ x: eye.x, y: eye.y, z: eye.z }
+			g.camera.yaw = g.player_state.yaw
+			g.camera.pitch = g.player_state.pitch
+		}
+		.third_person_back, .third_person_front {
+			sign := if g.camera_mode == .third_person_back { f64(-1.0) } else { f64(1.0) }
+			cam_dir := gameplay.Vec3{ x: pf.x * sign, y: pf.y * sign, z: pf.z * sign }
+			mut dist := f64(4.0)
+			if g.network_client == unsafe { nil } || g.world.column_loaded(int(math.floor(eye.x / 16)), int(math.floor(eye.z / 16))) {
+				for step := 0.2; step <= 4.0; step += 0.1 {
+					px := int(math.floor(eye.x + cam_dir.x * step))
+					py := int(math.floor(eye.y + cam_dir.y * step))
+					pz := int(math.floor(eye.z + cam_dir.z * step))
+					if g.registry.info(g.world.get_block(px, py, pz)).solid() {
+						dist = math.max(0.5, step - 0.25)
+						break
+					}
+				}
+			}
+			g.camera.pos = render.Vec3d{
+				x: eye.x + cam_dir.x * dist
+				y: eye.y + cam_dir.y * dist
+				z: eye.z + cam_dir.z * dist
+			}
+			if g.camera_mode == .third_person_back {
+				g.camera.yaw = g.player_state.yaw
+				g.camera.pitch = g.player_state.pitch
+			} else {
+				g.camera.yaw = g.player_state.yaw + f32(math.pi)
+				g.camera.pitch = -g.player_state.pitch
+			}
+		}
+	}
 	if g.player_state.game_mode == .spectator {
 		g.hit = gameplay.RayHit{}
 	} else if g.network_client == unsafe { nil } || g.world.column_loaded(int(math.floor(eye.x / 16)), int(math.floor(eye.z / 16))) {
-		g.hit = gameplay.raycast(gameplay.World(g.world), eye, gameplay.Vec3{ x: f.x, y: f.y, z: f.z }, g.player_state.game_mode.reach())
+		g.hit = gameplay.raycast(gameplay.World(g.world), eye, pf, g.player_state.game_mode.reach())
 	} else {
 		g.hit = gameplay.RayHit{}
 	}

@@ -294,7 +294,7 @@ fn (mut c ClientConnection) handle_container_set_content(payload []u8) !Containe
 	mut items := []NetItemStack{cap: count}
 	mut aligned := true
 	for _ in 0 .. count {
-		stack, ok := decode_slot(mut r, c.protocol_version)!
+		stack, ok := decode_slot(mut r, c.protocol_version, &c.java_components)!
 		items << stack
 		if !ok {
 			aligned = false
@@ -418,6 +418,39 @@ fn (mut c ClientConnection) process_play_packet(pkt Packet) !PlayEvent {
 	if pkt.id == ids.set_held_slot {
 		event := c.handle_set_held_slot(pkt.payload)!
 		return PlayEvent(event)
+	}
+	if pkt.id == ids.add_entity {
+		return PlayEvent(c.handle_add_entity(pkt.payload)!)
+	}
+	if pkt.id == ids.remove_entities {
+		return PlayEvent(c.handle_remove_entities(pkt.payload)!)
+	}
+	if pkt.id == ids.move_entity_pos {
+		return PlayEvent(c.handle_move_entity_pos(pkt.payload)!)
+	}
+	if pkt.id == ids.move_entity_pos_rot {
+		return PlayEvent(c.handle_move_entity_pos_rot(pkt.payload)!)
+	}
+	if pkt.id == ids.move_entity_rot {
+		return PlayEvent(c.handle_move_entity_rot(pkt.payload)!)
+	}
+	if ids.entity_position_sync >= 0 && pkt.id == ids.entity_position_sync {
+		return PlayEvent(c.handle_teleport_entity(pkt.payload, false)!)
+	}
+	if pkt.id == ids.teleport_entity {
+		return PlayEvent(c.handle_teleport_entity(pkt.payload, c.protocol_version >= 768)!)
+	}
+	if pkt.id == ids.rotate_head {
+		return PlayEvent(c.handle_rotate_head(pkt.payload)!)
+	}
+	if pkt.id == ids.animate {
+		return PlayEvent(c.handle_animate(pkt.payload)!)
+	}
+	if pkt.id == ids.player_info_update {
+		return PlayEvent(c.handle_player_info_update(pkt.payload)!)
+	}
+	if pkt.id == ids.player_info_remove {
+		return PlayEvent(c.handle_player_info_remove(pkt.payload)!)
 	}
 	if ids.set_cursor_item >= 0 && pkt.id == ids.set_cursor_item {
 		event := c.handle_set_cursor_item(pkt.payload)!
@@ -608,4 +641,266 @@ pub fn (mut c ClientConnection) send_pick_item_from_block(x int, y int, z int, i
 	mut payload := encode_position(x, y, z)
 	payload << u8(if include_data { 1 } else { 0 })
 	c.send_packet(ids.sb_pick_item_from_block, payload)!
+}
+
+fn byte_angle_deg(b u8) f32 {
+	return f32(i8(b)) * 360.0 / 256.0
+}
+
+fn uuid_to_string(b []u8) string {
+	if b.len < 16 {
+		return b.hex()
+	}
+	return '${b[0..4].hex()}-${b[4..6].hex()}-${b[6..8].hex()}-${b[8..10].hex()}-${b[10..16].hex()}'
+}
+
+fn read_lp_vec3(mut r PacketReader) ! {
+	first := u64(r.read_u8()!)
+	if first == 0 {
+		return
+	}
+	_ := r.read_u8()!
+	r.skip(4)!
+	if (first & 4) != 0 {
+		_ := r.read_varint()!
+	}
+}
+
+fn (c &ClientConnection) handle_add_entity(payload []u8) !EntitySpawnEvent {
+	mut r := new_packet_reader(payload)
+	entity_id := int(r.read_varint()!)
+	uuid_bytes := r.read_bytes(16)!
+	uuid := uuid_to_string(uuid_bytes)
+	entity_type := int(r.read_varint()!)
+	x := r.read_f64()!
+	y := r.read_f64()!
+	z := r.read_f64()!
+	if c.protocol_version >= 773 {
+		read_lp_vec3(mut r)!
+	}
+	pitch := byte_angle_deg(r.read_u8()!)
+	yaw := byte_angle_deg(r.read_u8()!)
+	head_yaw := byte_angle_deg(r.read_u8()!)
+	_ := r.read_varint()!
+	return EntitySpawnEvent{
+		entity_id:   entity_id
+		uuid:        uuid
+		entity_type: entity_type
+		x:           x
+		y:           y
+		z:           z
+		yaw:         yaw
+		pitch:       pitch
+		head_yaw:    head_yaw
+	}
+}
+
+fn (c &ClientConnection) handle_remove_entities(payload []u8) !EntityRemoveEvent {
+	mut r := new_packet_reader(payload)
+	count := int(r.read_varint()!)
+	if count < 0 || count > 4096 {
+		return error('invalid remove_entities count: ${count}')
+	}
+	mut entity_ids := []int{cap: count}
+	for _ in 0 .. count {
+		entity_ids << int(r.read_varint()!)
+	}
+	return EntityRemoveEvent{
+		entity_ids: entity_ids
+	}
+}
+
+fn (c &ClientConnection) handle_move_entity_pos(payload []u8) !EntityMoveEvent {
+	mut r := new_packet_reader(payload)
+	entity_id := int(r.read_varint()!)
+	dx := f64(r.read_i16()!) / 4096.0
+	dy := f64(r.read_i16()!) / 4096.0
+	dz := f64(r.read_i16()!) / 4096.0
+	on_ground := r.read_bool()!
+	return EntityMoveEvent{
+		entity_id: entity_id
+		dx:        dx
+		dy:        dy
+		dz:        dz
+		has_pos:   true
+		has_rot:   false
+		on_ground: on_ground
+	}
+}
+
+fn (c &ClientConnection) handle_move_entity_pos_rot(payload []u8) !EntityMoveEvent {
+	mut r := new_packet_reader(payload)
+	entity_id := int(r.read_varint()!)
+	dx := f64(r.read_i16()!) / 4096.0
+	dy := f64(r.read_i16()!) / 4096.0
+	dz := f64(r.read_i16()!) / 4096.0
+	yaw := byte_angle_deg(r.read_u8()!)
+	pitch := byte_angle_deg(r.read_u8()!)
+	on_ground := r.read_bool()!
+	return EntityMoveEvent{
+		entity_id: entity_id
+		dx:        dx
+		dy:        dy
+		dz:        dz
+		has_pos:   true
+		has_rot:   true
+		yaw:       yaw
+		pitch:     pitch
+		on_ground: on_ground
+	}
+}
+
+fn (c &ClientConnection) handle_move_entity_rot(payload []u8) !EntityMoveEvent {
+	mut r := new_packet_reader(payload)
+	entity_id := int(r.read_varint()!)
+	yaw := byte_angle_deg(r.read_u8()!)
+	pitch := byte_angle_deg(r.read_u8()!)
+	on_ground := r.read_bool()!
+	return EntityMoveEvent{
+		entity_id: entity_id
+		has_pos:   false
+		has_rot:   true
+		yaw:       yaw
+		pitch:     pitch
+		on_ground: on_ground
+	}
+}
+
+fn (c &ClientConnection) handle_teleport_entity(payload []u8, has_flags bool) !EntityTeleportEvent {
+	mut r := new_packet_reader(payload)
+	entity_id := int(r.read_varint()!)
+	x := r.read_f64()!
+	y := r.read_f64()!
+	z := r.read_f64()!
+	if c.protocol_version <= 767 {
+		yaw := byte_angle_deg(r.read_u8()!)
+		pitch := byte_angle_deg(r.read_u8()!)
+		on_ground := r.read_bool()!
+		return EntityTeleportEvent{
+			entity_id: entity_id
+			x:         x
+			y:         y
+			z:         z
+			yaw:       yaw
+			pitch:     pitch
+			on_ground: on_ground
+		}
+	}
+	_ := r.read_f64()! // dx
+	_ := r.read_f64()! // dy
+	_ := r.read_f64()! // dz
+	yaw := r.read_f32()!
+	pitch := r.read_f32()!
+	rel := if has_flags { r.read_i32()! } else { i32(0) }
+	on_ground := r.read_bool()!
+	return EntityTeleportEvent{
+		entity_id:      entity_id
+		x:              x
+		y:              y
+		z:              z
+		yaw:            yaw
+		pitch:          pitch
+		on_ground:      on_ground
+		relative_flags: rel
+	}
+}
+
+fn (c &ClientConnection) handle_rotate_head(payload []u8) !EntityHeadRotEvent {
+	mut r := new_packet_reader(payload)
+	entity_id := int(r.read_varint()!)
+	head_yaw := byte_angle_deg(r.read_u8()!)
+	return EntityHeadRotEvent{
+		entity_id: entity_id
+		head_yaw:  head_yaw
+	}
+}
+
+fn (c &ClientConnection) handle_animate(payload []u8) !EntityAnimateEvent {
+	mut r := new_packet_reader(payload)
+	entity_id := int(r.read_varint()!)
+	anim := r.read_u8()!
+	return EntityAnimateEvent{
+		entity_id: entity_id
+		animation: anim
+	}
+}
+
+fn (c &ClientConnection) handle_player_info_remove(payload []u8) !PlayerInfoRemoveEvent {
+	mut r := new_packet_reader(payload)
+	count := int(r.read_varint()!)
+	if count < 0 || count > 4096 {
+		return error('invalid player_info_remove count: ${count}')
+	}
+	mut uuids := []string{cap: count}
+	for _ in 0 .. count {
+		uuids << uuid_to_string(r.read_bytes(16)!)
+	}
+	return PlayerInfoRemoveEvent{
+		uuids: uuids
+	}
+}
+
+fn (c &ClientConnection) handle_player_info_update(payload []u8) !PlayerInfoEvent {
+	mut r := new_packet_reader(payload)
+	actions := r.read_u8()!
+	count := int(r.read_varint()!)
+	if (actions & 0x01) == 0 || count <= 0 || count > 4096 {
+		return PlayerInfoEvent{}
+	}
+	mut players := []PlayerInfoEntry{cap: count}
+	for _ in 0 .. count {
+		uuid := uuid_to_string(r.read_bytes(16) or { break })
+		name := r.read_string() or { break }
+		prop_count := int(r.read_varint() or { break })
+		if prop_count < 0 || prop_count > 64 {
+			break
+		}
+		mut prop_ok := true
+		for _ in 0 .. prop_count {
+			_ = r.read_string() or {
+				prop_ok = false
+				break
+			}
+			_ = r.read_string() or {
+				prop_ok = false
+				break
+			}
+			signed := r.read_bool() or {
+				prop_ok = false
+				break
+			}
+			if signed {
+				_ = r.read_string() or {
+					prop_ok = false
+					break
+				}
+			}
+		}
+		if !prop_ok {
+			break
+		}
+		players << PlayerInfoEntry{
+			uuid: uuid
+			name: name
+		}
+		if (actions & ~u8(0x01)) != 0 {
+			// Complex optional actions (chat session, display name, etc.) vary by version;
+			// skip only simple fixed-layout bits, otherwise stop cleanly without erroring.
+			if (actions & ~u8(0x01 | 0x04 | 0x08 | 0x10)) != 0 {
+				break
+			}
+			if (actions & 0x04) != 0 {
+				_ = r.read_varint() or { break }
+			}
+			if (actions & 0x08) != 0 {
+				_ = r.read_bool() or { break }
+			}
+			if (actions & 0x10) != 0 {
+				_ = r.read_varint() or { break }
+			}
+		}
+	}
+	return PlayerInfoEvent{
+		players: players
+	}
 }
