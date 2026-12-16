@@ -7,6 +7,66 @@ fn matches(props []blocks.JavaProp, key string, values []string) bool {
 	return false
 }
 
+fn select_refs(bs BlockState, props []blocks.JavaProp) ([]ModelRef, int) {
+	mut refs := []ModelRef{}
+	mut choices := 0
+	if bs.valid {
+		if bs.variants.len > 0 {
+			mut best := -1
+			mut best_score := -1
+			for i, variant in bs.variants {
+				mut ok := true
+				for k, v in variant.key {
+					if !matches(props, k, [v]) {
+						ok = false
+						break
+					}
+				}
+				if ok && variant.key.len > best_score {
+					best_score = variant.key.len
+					best = i
+				}
+			}
+			if best < 0 { best = 0 }
+			refs << bs.variants[best].models
+			choices = refs.len
+		}
+		for part in bs.parts {
+			mut matched := !part.has_when
+			for conj in part.when {
+				mut all := true
+				for k, vals in conj {
+					if !matches(props, k, vals) {
+						all = false
+						break
+					}
+				}
+				if all {
+					matched = true
+					break
+				}
+			}
+			if matched { refs << part.models[0] }
+		}
+	}
+	return refs, choices
+}
+
+fn (mut bm BlockModels) bake_refs(refs []ModelRef, choices int, mut baked BakedBlock) {
+	if choices > 1 && refs.len == choices {
+		for ref in refs {
+			mut one := BakedBlock{}
+			bm.bake_model(ref, mut one)
+			baked.alts << Alt{ quads: one.quads, weight: ref.weight }
+			baked.total_weight += ref.weight
+			if one.missing { baked.missing = true }
+		}
+		baked.quads = baked.alts[0].quads
+	} else {
+		for ref in refs { bm.bake_model(ref, mut baked) }
+	}
+}
+
 fn (mut bm BlockModels) bake_locked(id blocks.BlockId) {
 	bi := bm.registry.info(id)
 	mut baked := BakedBlock{}
@@ -24,61 +84,26 @@ fn (mut bm BlockModels) bake_locked(id blocks.BlockId) {
 			bi.name.all_after(':')
 		}
 		bs := bm.load_state(name)
-		mut refs := []ModelRef{}
-		mut choices := 0
-		if bs.valid {
-			if bs.variants.len > 0 {
-				mut best := -1
-				mut best_score := -1
-				for i, variant in bs.variants {
-					mut ok := true
-					for k, v in variant.key {
-						if !matches(bi.java_props, k, [v]) {
-							ok = false
-							break
-						}
-					}
-					if ok && variant.key.len > best_score {
-						best_score = variant.key.len
-						best = i
+		refs, choices := select_refs(bs, bi.java_props)
+		intentionally_empty := bs.valid && refs.len == 0
+		if refs.len == 0 && !bs.valid { baked.missing = true }
+		bm.bake_refs(refs, choices, mut baked)
+		if baked.quads.len == 0 && !intentionally_empty {
+			// Entity-rendered blocks (banners, skulls, chests...) have placeholder
+			// models in the Java pack. Fall back to the built-in block model.
+			fb := bm.load_fallback_state(name)
+			if fb.valid {
+				frefs, fchoices := select_refs(fb, bi.java_props)
+				if frefs.len > 0 {
+					mut fbaked := BakedBlock{}
+					bm.bake_refs(frefs, fchoices, mut fbaked)
+					if fbaked.quads.len > 0 || !fbaked.missing {
+						baked = fbaked
 					}
 				}
-				if best < 0 { best = 0 }
-				refs << bs.variants[best].models
-				choices = refs.len
-			}
-			for part in bs.parts {
-				mut matched := !part.has_when
-				for conj in part.when {
-					mut all := true
-					for k, vals in conj {
-						if !matches(bi.java_props, k, vals) {
-							all = false
-							break
-						}
-					}
-					if all {
-						matched = true
-						break
-					}
-				}
-				if matched { refs << part.models[0] }
 			}
 		}
-		if refs.len == 0 { baked.missing = true }
-		if choices > 1 && refs.len == choices {
-			for ref in refs {
-				mut one := BakedBlock{}
-				bm.bake_model(ref, mut one)
-				baked.alts << Alt{ quads: one.quads, weight: ref.weight }
-				baked.total_weight += ref.weight
-				if one.missing { baked.missing = true }
-			}
-			baked.quads = baked.alts[0].quads
-		} else {
-			for ref in refs { bm.bake_model(ref, mut baked) }
-		}
-		if baked.quads.len == 0 {
+		if baked.quads.len == 0 && !intentionally_empty {
 			baked.missing = true
 			for d in 0 .. 6 {
 				mut q := BakedQuad{ cull: i8(d), dir: i8(d), boundary: true }

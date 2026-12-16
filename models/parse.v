@@ -28,22 +28,7 @@ fn vec4(a json2.Any) [4]f32 {
 	return [v[0].f32(), v[1].f32(), v[2].f32(), v[3].f32()]!
 }
 
-fn (mut bm BlockModels) load_model(raw string, depth int) ?Model {
-	name := strip_ns(raw)
-	if name in bm.models {
-		m := bm.models[name]
-		if !m.has_final && m.parent == '<missing>' { return none }
-		return m
-	}
-	if depth > 16 { return none }
-	data := bm.packs.read('assets/minecraft/models/${name}.json') or {
-		bm.models[name] = Model{ parent: '<missing>' }
-		return none
-	}
-	doc := json2.decode[json2.Any](data.bytestr()) or {
-		bm.models[name] = Model{ parent: '<missing>' }
-		return none
-	}
+fn parse_model_doc(doc json2.Any) Model {
 	obj := object(doc)
 	mut model := Model{}
 	if 'parent' in obj { model.parent = strip_ns(field(obj, 'parent').str()) }
@@ -98,15 +83,66 @@ fn (mut bm BlockModels) load_model(raw string, depth int) ?Model {
 			model.elements << el
 		}
 	}
+	return model
+}
+
+fn merge_parent(mut model Model, parent Model) {
+	model.all_textures = parent.all_textures.clone()
+	if !model.has_elements {
+		model.final_elements = parent.final_elements
+		model.has_final = parent.has_final
+		model.ao = parent.ao && model.ao
+	}
+}
+
+fn (mut bm BlockModels) load_model(raw string, depth int) ?Model {
+	name := strip_ns(raw)
+	if name in bm.models {
+		m := bm.models[name]
+		if !m.has_final && m.parent == '<missing>' { return none }
+		return m
+	}
+	if depth > 16 { return none }
+	path := 'assets/minecraft/models/${name}.json'
+	data := bm.packs.read(path) or {
+		bm.models[name] = Model{ parent: '<missing>' }
+		return none
+	}
+	doc := json2.decode[json2.Any](data.bytestr()) or {
+		bm.models[name] = Model{ parent: '<missing>' }
+		return none
+	}
+	mut model := parse_model_doc(doc)
 	// Insert before recursion to break parent cycles, just as the native implementation does.
 	bm.models[name] = model
 	if model.parent != '' {
 		if parent := bm.load_model(model.parent, depth + 1) {
-			model.all_textures = parent.all_textures.clone()
-			if !model.has_elements {
-				model.final_elements = parent.final_elements
-				model.has_final = parent.has_final
-				model.ao = parent.ao && model.ao
+			merge_parent(mut model, parent)
+		}
+	}
+	if model.has_elements {
+		model.final_elements = model.elements
+		model.has_final = true
+	}
+	if !model.has_final {
+		// Some Java block models are placeholders for block-entity renderers and
+		// contain only a particle texture. Use the built-in procedural model when
+		// the active pack provides no geometry for the block.
+		if fallback_data := bm.packs.read_last(path) {
+			if fallback_doc := json2.decode[json2.Any](fallback_data.bytestr()) {
+				mut fallback := parse_model_doc(fallback_doc)
+				if fallback.has_elements || fallback.parent != model.parent {
+					if fallback.parent != '' {
+						if parent := bm.load_model(fallback.parent, depth + 1) {
+							merge_parent(mut fallback, parent)
+						}
+					}
+					if fallback.has_elements {
+						fallback.final_elements = fallback.elements
+						fallback.has_final = true
+					}
+					if fallback.has_final { model = fallback }
+				}
 			}
 		}
 	}
@@ -155,17 +191,8 @@ fn conditions(v json2.Any) map[string][]string {
 	return c
 }
 
-fn (mut bm BlockModels) load_state(name string) BlockState {
-	if name in bm.states { return bm.states[name] }
+fn parse_blockstate_doc(doc json2.Any) BlockState {
 	mut bs := BlockState{}
-	data := bm.packs.read('assets/minecraft/blockstates/${name}.json') or {
-		bm.states[name] = bs
-		return bs
-	}
-	doc := json2.decode[json2.Any](data.bytestr()) or {
-		bm.states[name] = bs
-		return bs
-	}
 	o := object(doc)
 	for key, val in object(field(o, 'variants')) {
 		mut variant := Variant{ models: parse_refs(val) }
@@ -192,8 +219,30 @@ fn (mut bm BlockModels) load_state(name string) BlockState {
 		if part.models.len > 0 { bs.parts << part }
 	}
 	bs.valid = bs.variants.len > 0 || bs.parts.len > 0
+	return bs
+}
+
+fn (mut bm BlockModels) load_state(name string) BlockState {
+	if name in bm.states { return bm.states[name] }
+	data := bm.packs.read('assets/minecraft/blockstates/${name}.json') or {
+		bs := BlockState{}
+		bm.states[name] = bs
+		return bs
+	}
+	doc := json2.decode[json2.Any](data.bytestr()) or {
+		bs := BlockState{}
+		bm.states[name] = bs
+		return bs
+	}
+	bs := parse_blockstate_doc(doc)
 	bm.states[name] = bs
 	return bs
+}
+
+fn (mut bm BlockModels) load_fallback_state(name string) BlockState {
+	data := bm.packs.read_last('assets/minecraft/blockstates/${name}.json') or { return BlockState{} }
+	doc := json2.decode[json2.Any](data.bytestr()) or { return BlockState{} }
+	return parse_blockstate_doc(doc)
 }
 
 fn clamp_int(v int, low int, high int) int {

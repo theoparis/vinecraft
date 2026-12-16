@@ -17,18 +17,20 @@ pub:
 
 pub struct Player {
 pub mut:
-	pos           Vec3 = Vec3{ y: 100 }
-	vel           Vec3
-	yaw           f32
-	pitch         f32
-	on_ground     bool
-	flying        bool
-	sprinting     bool
-	sneaking      bool
-	in_water      bool
-	eyes_in_water bool
-	in_lava       bool
-	creative      bool = true
+	pos                 Vec3 = Vec3{ y: 100 }
+	vel                 Vec3
+	yaw                 f32
+	pitch               f32
+	on_ground           bool
+	flying              bool
+	sprinting           bool
+	sneaking            bool
+	in_water            bool
+	eyes_in_water       bool
+	in_lava             bool
+	creative            bool = true
+	fall_distance       f64
+	pending_fall_damage f32
 }
 
 pub fn (p Player) eye_height() f64 { return if p.sneaking { 1.27 } else { 1.62 } }
@@ -220,5 +222,20 @@ pub fn (mut p Player) update(dt f64, input MoveInput, world World) {
 		t := p.move_axis(world, 1, -0.01)
 		p.pos = old
 		p.on_ground = t > -0.0099
+	}
+	if p.flying || p.in_water || p.in_lava {
+		p.fall_distance = 0
+	} else {
+		if p.pos.y < start.y {
+			p.fall_distance += start.y - p.pos.y
+		} else if p.pos.y > start.y {
+			p.fall_distance = 0
+		}
+		if p.on_ground {
+			if !was_on_ground && p.fall_distance > 3.0 {
+				p.pending_fall_damage += f32(math.ceil(p.fall_distance - 3.0))
+			}
+			p.fall_distance = 0
+		}
 	}
 }

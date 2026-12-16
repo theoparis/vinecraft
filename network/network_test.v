@@ -1,10 +1,10 @@
 module network
 
-import crypto.aes
 import encoding.hex
 import math.big
 import net
 import time
+import vinecraft.blocks
 
 const test_pub_hex = '30819f300d06092a864886f70d010101050003818d0030818902818100c099f3d12be1da6cae0df5db6f727621ac7d85c29bb5a8d464062da583a806296c73e0b1d04cb83708ff414da412e864ff74974d7345ac657183760db920b43b2794843d1ce9d6555d61d5dd8ff4499cfaf5e79d9846588bc4098621df3b11273db246c4a47ca77d388be7c5f264a1399328d70bfd879c4c709133c5d68dc7290203010001'
 const test_mod_hex = 'C099F3D12BE1DA6CAE0DF5DB6F727621AC7D85C29BB5A8D464062DA583A806296C73E0B1D04CB83708FF414DA412E864FF74974D7345AC657183760DB920B43B2794843D1CE9D6555D61D5DD8FF4499CFAF5E79D9846588BC4098621DF3B11273DB246C4A47CA77D388BE7C5F264A1399328D70BFD879C4C709133C5D68DC729'
@@ -37,12 +37,11 @@ fn rsa_test_decrypt(encrypted []u8) ![]u8 {
 fn test_cfb8_known_vector() {
 	key := hex.decode('000102030405060708090a0b0c0d0e0f')!
 	plain := 'Hello Minecraft CFB8 test!'
-	block := aes.new_cipher(key)!
-	mut enc := new_aes_cfb8(block, key)
+	mut enc := new_aes_cfb8(key, key)
 	mut data := plain.bytes()
 	enc.encrypt(mut data)
 	assert hex.encode(data) == '42ea5ed4daf436ef58207740a331560d41245aec2c307a3c9fcc'
-	mut dec := new_aes_cfb8(block, key)
+	mut dec := new_aes_cfb8(key, key)
 	dec.decrypt(mut data)
 	assert data.bytestr() == plain
 }
@@ -582,13 +581,26 @@ fn encode_test_section_pos(sx int, sy int, sz int) []u8 {
 	return encode_i64(i64(v))
 }
 
-fn test_java_block_state_names() {
-	assert java_block_name(0) == 'air'
-	assert java_block_name(1) == 'stone'
-	assert java_block_name(8) == 'grass_block'
-	assert java_block_name(10) == 'dirt'
-	assert java_block_name(-1) == ''
-	assert java_block_name(999999) == ''
+fn test_java_block_state_names() ! {
+	table := blocks.load_java_block_table(777)!
+	air := table.state(0) or { panic('missing air') }
+	assert air.name == 'air'
+	assert (table.state(1) or { panic('1') }).name == 'stone'
+	assert (table.state(8) or { panic('8') }).name == 'grass_block'
+	assert (table.state(10) or { panic('10') }).name == 'dirt'
+	assert (table.state(31147) or { panic('31147') }).name == 'copper_ore'
+	assert (table.state(33774) or { panic('33774') }).name == 'deepslate'
+	assert table.state(-1) == none
+	assert table.state(999999) == none
+	stairs := table.state(5463) or { panic('5463') }
+	assert stairs.name == 'oak_stairs'
+	assert stairs.props[0].key == 'facing' && stairs.props[0].value == 'north'
+	old := blocks.load_java_block_table(764)!
+	assert (old.state(1) or { panic('old stone') }).name == 'stone'
+	assert (old.state(8) or { panic('old grass') }).name == 'grass_block'
+	reg := blocks.new_registry()
+	assert reg.lookup_or_register_java('minecraft:light', []) == 0
+	assert reg.lookup_or_register_java('minecraft:barrier', []) == 0
 }
 
 fn test_decode_chunk_new_format() ! {
@@ -679,7 +691,7 @@ fn test_play_block_position_and_chat_events() ! {
 	assert !chat_event.overlay
 }
 
-fn test_send_player_move_includes_tick_end() ! {
+fn test_player_move_and_tick_end_packets() ! {
 	mut listener := net.listen_tcp(.ip, '127.0.0.1:0')!
 	port := listener.addr()!.port()!
 	mut results := chan string{cap: 1}
@@ -700,7 +712,11 @@ fn test_send_player_move_includes_tick_end() ! {
 			results <- err.msg()
 			return
 		}
-		results <- '${first.id},${second.id},${second.payload.len}'
+		third := srv.read_packet() or {
+			results <- err.msg()
+			return
+		}
+		results <- '${first.id},${first.payload.len},${second.id},${third.id},${third.payload.len}'
 		conn.close() or {}
 	}()
 	conn := net.dial_tcp('127.0.0.1:${port}')!
@@ -709,8 +725,10 @@ fn test_send_player_move_includes_tick_end() ! {
 		protocol_version: 777
 	}
 	client.send_player_move(1.5, 64.0, -2.5, 10.0, 20.0, true, true)!
+	client.send_client_tick_end()!
+	client.send_player_loaded()!
 	got := <-results
-	assert got == '31,13,0', got
+	assert got == '31,33,13,44,0', got
 	client.close()
 	listener.close() or {}
 }
@@ -723,4 +741,39 @@ fn test_tick_end_packet_ids() {
 	assert play_ids(774).sb_tick_end == 0x0c
 	assert play_ids(775).sb_tick_end == 0x0d
 	assert play_ids(777).sb_tick_end == 0x0d
+}
+
+fn test_chunk_batch_finished_sends_received() ! {
+	mut listener := net.listen_tcp(.ip, '127.0.0.1:0')!
+	port := listener.addr()!.port()!
+	mut results := chan string{cap: 1}
+	spawn fn [mut listener, results] () {
+		mut conn := listener.accept() or {
+			results <- err.msg()
+			return
+		}
+		mut srv := ClientConnection{
+			connection:       conn
+			protocol_version: 777
+		}
+		pkt := srv.read_packet() or {
+			results <- err.msg()
+			return
+		}
+		results <- '${pkt.id},${pkt.payload.len}'
+		conn.close() or {}
+	}()
+	conn := net.dial_tcp('127.0.0.1:${port}')!
+	mut client := &ClientConnection{
+		connection:       conn
+		protocol_version: 777
+	}
+	client.process_play_packet(Packet{
+		id:      0x0b
+		payload: encode_varint(9)
+	})!
+	got := <-results
+	assert got == '11,4', got
+	client.close()
+	listener.close() or {}
 }

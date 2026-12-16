@@ -20,6 +20,25 @@ fn centered(mut ui render.Ui, text string, y f32, color u32, shadow bool) {
 	ui.text(text, f32(math.floor((ui.width - ui.text_width(text, 1)) / 2)), y, color, shadow, 1)
 }
 
+const heart_pixels = ['001101100', '011111110', '111111111', '111111111', '011111110', '001111100',
+	'000111000', '000010000']!
+
+fn draw_heart(mut ui render.Ui, x f32, y f32, fill int) {
+	for row, pattern in heart_pixels {
+		for col in 0 .. 9 {
+			if pattern[col] != `1` { continue }
+			color := if fill == 0 || (fill == 1 && col >= 5) {
+				u32(0xff421818)
+			} else if row == 2 && (col == 2 || col == 3) {
+				u32(0xffff9a9a)
+			} else {
+				u32(0xffff2d2d)
+			}
+			ui.rect(x + f32(col), y + f32(row), 1, 1, color)
+		}
+	}
+}
+
 pub fn draw_ui(mut ui render.Ui, mut g Game, mut block_models models.BlockModels, atlas u32, stats render.RenderStats, mut input Input, creative []blocks.BlockId) {
 	w := ui.width
 	h := ui.height
@@ -34,6 +53,10 @@ pub fn draw_ui(mut ui render.Ui, mut g Game, mut block_models models.BlockModels
 		return
 	}
 	if g.player_state.eyes_in_water { ui.rect(0, 0, w, h, 0x502040c0) }
+	if g.damage_flash > 0 {
+		alpha := u32(math.min(1.0, f64(g.damage_flash) / 0.35) * 96)
+		ui.rect(0, 0, w, h, (alpha << 24) | 0x00ff2020)
+	}
 	if g.show_hud {
 		if g.screen == .playing {
 			ui.rect(f32(math.floor(w / 2)) - 5, f32(math.floor(h / 2)) - 1, 11, 1, 0xc0ffffff)
@@ -50,11 +73,25 @@ pub fn draw_ui(mut ui render.Ui, mut g Game, mut block_models models.BlockModels
 			}
 		}
 		ui.outline(hx + g.selected * 20, hy - 1, 24, 24, 0xffffffff, 2)
+		if g.screen == .playing || g.screen == .inventory {
+			hearts_y := hy - 11
+			for i in 0 .. 10 {
+				remaining := g.health - f32(i * 2)
+				fill := if remaining >= 1.5 {
+					2
+				} else if remaining >= 0.5 {
+					1
+				} else {
+					0
+				}
+				draw_heart(mut ui, hx + f32(i * 9), hearts_y, fill)
+			}
+		}
 		if g.name_timer > 0 {
 			id := g.hotbar[g.selected]
 			label := if id != 0 { g.registry.info(id).display } else { '' }
 			a := u32(math.min(1, g.name_timer / 0.5) * 255)
-			centered(mut ui, label, hy - 14, (a << 24) | 0xffffff, true)
+			centered(mut ui, label, hy - 22, (a << 24) | 0xffffff, true)
 		}
 		if g.toast_timer > 0 { ui.text(g.toast, 4, h - 12, 0xffffff55, true, 1) }
 		if g.show_debug_info {

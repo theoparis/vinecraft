@@ -277,3 +277,27 @@ fn test_ported_water_lava_reaction() {
 	assert found_obsidian || found_cobble
 	assert w.get_block(0, 201, 0) != lava || found_cobble
 }
+
+fn test_player_fall_damage_tracking() {
+	mut w := PortedWorld{ reg: blocks.new_registry() }
+	ported_floor(mut w, 8, 100)
+	mut p := Player{ pos: Vec3{ x: 0.5, y: 105, z: 0.5 } }
+	for _ in 0 .. 240 { p.update(1.0 / 60, MoveInput{}, w) }
+	assert p.on_ground
+	assert p.pending_fall_damage == 1
+	// Small drops below three blocks do not hurt.
+	p.pending_fall_damage = 0
+	p.fall_distance = 0
+	p.on_ground = false
+	p.vel = Vec3{}
+	p.pos = Vec3{ x: 0.5, y: 102.5, z: 0.5 }
+	for _ in 0 .. 240 { p.update(1.0 / 60, MoveInput{}, w) }
+	assert p.on_ground
+	assert p.pending_fall_damage == 0
+	// Landing in water resets fall distance.
+	w.set_block(0, 101, 0, w.reg.find('water'))
+	mut wet := Player{ pos: Vec3{ x: 0.5, y: 110, z: 0.5 } }
+	for _ in 0 .. 240 { wet.update(1.0 / 60, MoveInput{}, w) }
+	assert wet.on_ground
+	assert wet.pending_fall_damage == 0
+}
