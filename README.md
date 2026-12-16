@@ -62,11 +62,15 @@ server (protocol 764–777, Minecraft 1.20.2 through 26.3). It queries the serve
 status, performs the login handshake with optional zlib compression and
 AES/CFB8 encryption, joins the Mojang session server for online-mode servers,
 completes the configuration phase, and enters the play state. Server chunks are
-decoded and mapped through the Java block-state palette into Vinecraft's block
+decoded and mapped through per-version Java block-state tables (including block
+properties such as axis, facing, half, type, and level) into Vinecraft's block
 registry, and the game keeps the connection alive while handling keep-alives,
 teleports, block updates, chunk unloads, time/health/game-mode updates, and
-server chat. Player movement and block break/place interactions are sent to the
-server, which remains authoritative. When a saved Microsoft account exists (see
+server chat. Built-in procedural assets cover all Java block types, with full
+shapes for cubes, slabs, stairs, columns, torches, plants, and fluids (other
+forms use simplified fallback models); a supplied Java resource pack takes
+precedence and provides its own models and textures. Player movement and block
+break/place interactions are sent to the server, which remains authoritative. When a saved Microsoft account exists (see
 above), its profile and refreshing access token are used automatically; pass
 `--username <name>` to connect to an offline-mode server with a chosen offline
 profile.
@@ -95,8 +99,8 @@ menu.
 The world is generated in chunks and streamed on worker threads; a separate
 writer persists changed chunks. The renderer meshes sections on workers and
 uploads them through Sokol on the main thread. The game includes basic movement,
-block interaction, gravity and fluid updates, biome-tinted vegetation, sky,
-clouds and particles.
+block interaction, gravity and fluid updates, health and fall damage with a
+health HUD, biome-tinted vegetation, sky, clouds and particles.
 
 ## Resource packs
 
@@ -119,8 +123,9 @@ build/v-deps/bin/packcheck path/to/resource-pack.zip --verbose
 ## Limitations
 
 Only the overworld and creative-style block gameplay are implemented. There are
-no mobs, items/drops, survival mechanics, sound, weather, structures, block
-entities or redstone. The storage reader uses the first block layer of a
+no mobs, items/drops, hunger, sound, weather, structures, block entities or
+redstone; health and fall damage are implemented with automatic single-player
+respawn. The storage reader uses the first block layer of a
 subchunk; waterlogging is not represented. Very old Snappy-compressed Bedrock
 worlds are not supported by the LevelDB module. The renderer's shaders currently
 target OpenGL 3.3; other Sokol graphics backends are not yet supported.

@@ -71,13 +71,18 @@ fn (mut bm BlockModels) bake_model(ref ModelRef, mut out BakedBlock) {
 			if !f.present { continue }
 			mut tex := f.texture
 			for _ in 0 .. 16 {
-				if !tex.starts_with('#') { break }
-				key := tex[1..]
-				if key !in model.all_textures {
-					tex = ''
+				if tex.starts_with('#') {
+					key := tex[1..]
+					if key !in model.all_textures {
+						tex = ''
+						break
+					}
+					tex = model.all_textures[key]
+				} else if tex in model.all_textures {
+					tex = model.all_textures[tex]
+				} else {
 					break
 				}
-				tex = model.all_textures[key]
 			}
 			layer := if tex == '' || tex.starts_with('#') { u16(0) } else { bm.add_layer(tex) }
 			mut q := BakedQuad{ layer: layer, cull: i8(f.cull), tint: i8(f.tint), shade: el.shade, dir: i8(d) }

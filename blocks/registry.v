@@ -5,12 +5,13 @@ import sync
 @[heap]
 pub struct Registry {
 mut:
-	mutex    sync.Mutex
-	infos    []BlockInfo
-	by_key   map[string]BlockId
-	defaults map[string]BlockId
-	defs     map[string]BlockDef
-	listener ?fn (BlockId)
+	mutex     sync.Mutex
+	infos     []BlockInfo
+	by_key    map[string]BlockId
+	defaults  map[string]BlockId
+	defs      map[string]BlockDef
+	java_defs map[string]BlockDef
+	listener  ?fn (BlockId)
 }
 
 pub fn sort_states(mut states StateMap) { states.sort(a.key < b.key) }
@@ -52,7 +53,11 @@ fn entry(key string, value StateValue) StateEntry { return StateEntry{ key: key,
 pub fn new_registry() &Registry {
 	mut r := &Registry{}
 	defs := builtin_defs()
-	for d in defs { r.defs[d.name] = d }
+	for d in defs {
+		r.defs[d.name] = d
+		r.java_defs[d.name] = d
+		r.java_defs[d.java_name()] = d
+	}
 	r.add('minecraft:air', []StateEntry{})
 	for d in defs {
 		if d.name == 'air' { continue }
@@ -96,24 +101,33 @@ pub fn new_registry() &Registry {
 }
 
 fn guess_flags(n string) u32 {
+	if n == 'air' || n == 'cave_air' || n == 'void_air' || n == 'structure_void' {
+		return 0
+	}
 	if n.contains('leaves') { return bf_solid | bf_cutout | bf_leaves | bf_unknown }
-	if n.contains('glass') || (n.contains('ice') && !n.contains('packed') && !n.contains('blue')) {
+	if n.contains('glass') || n.contains('pane') || n.contains('ice') {
 		return bf_solid | bf_cutout | bf_unknown
 	}
-	for word in ['torch', 'flower', 'sapling', 'grass', 'fern', 'vine', 'tulip', 'mushroom', 'bush',
-		'orchid', 'allium', 'bluet', 'daisy', 'cornflower', 'lily', 'coral', 'kelp', 'seagrass',
-		'rail', 'redstone_wire', 'lever', 'button', 'sign', 'banner', 'carpet', 'pressure_plate',
-		'web', 'fire', 'crop', 'wheat', 'carrots', 'potatoes'] {
+	for word in ['flower', 'sapling', 'grass', 'fern', 'vine', 'tulip', 'mushroom', 'bush', 'orchid',
+		'allium', 'bluet', 'daisy', 'cornflower', 'lily', 'coral', 'kelp', 'seagrass', 'rail',
+		'redstone_wire', 'lever', 'button', 'sign', 'banner', 'pressure_plate', 'web', 'fire',
+		'crop', 'wheat', 'carrots', 'potatoes', 'beetroots', 'petals', 'poppy', 'dandelion', 'dead_bush',
+		'sugar_cane', 'cocoa', 'potted_', 'spore_blossom', 'hanging_roots', 'sweet_berry',
+		'amethyst_bud', 'pitcher_plant', 'torchflower'] {
 		if n.contains(word) {
 			mut f := bf_plant | bf_cutout | bf_unknown
-			if n.contains('grass') || n.contains('fern') || n.contains('vine') || n.contains('bush') {
+			if n.contains('grass') || n.contains('fern') || n.contains('vine') || n.contains('bush')
+				|| n.contains('flower') || n.contains('sapling') || n.contains('petals') {
 				f |= bf_replaceable
 			}
 			return f
 		}
 	}
-	for word in ['slab', 'stairs', 'fence', 'wall', 'door', 'trapdoor', 'bed', 'chest', 'lantern',
-		'candle', 'pane', 'bars', 'anvil'] {
+	for word in ['torch', 'carpet', 'slab', 'stairs', 'fence', 'wall', 'door', 'trapdoor', 'bed',
+		'chest', 'lantern', 'candle', 'bars', 'anvil', 'chain', 'ladder', 'scaffolding', 'composter',
+		'cauldron', 'lectern', 'bell', 'brewing_stand', 'enchanting_table', 'end_portal_frame',
+		'skull', 'head', 'shulker', 'hopper', 'dragon_egg', 'conduit', 'cake', 'cactus', 'lily_pad',
+		'daylight_detector', 'repeater', 'comparator', 'tripwire_hook', 'tripwire'] {
 		if n.contains(word) { return bf_solid | bf_cutout | bf_unknown }
 	}
 	if n.contains('water') || n.contains('lava') { return bf_liquid | bf_unknown }
@@ -164,6 +178,80 @@ pub fn (mut r Registry) lookup_or_register(name string, states StateMap) BlockId
 	r.mutex.unlock()
 	if changed {
 		if callback := listener { callback(id) }
+	}
+	return id
+}
+
+pub fn (mut r Registry) lookup_or_register_java(name string, props []JavaProp) BlockId {
+	r.mutex.@lock()
+	before := r.infos.len
+	id := r.add_java(name, props)
+	listener := r.listener
+	changed := r.infos.len != before
+	r.mutex.unlock()
+	if changed {
+		if callback := listener { callback(id) }
+	}
+	return id
+}
+
+fn (mut r Registry) add_java(name string, props []JavaProp) BlockId {
+	full := full_name(name)
+	short := short_name(full)
+	if short in ['air', 'cave_air', 'void_air', 'light', 'barrier', 'structure_void', 'moving_piston'] {
+		return 0
+	}
+	mut def := BlockDef{}
+	mut builtin := false
+	if short in r.defs {
+		def = r.defs[short]
+		builtin = true
+	} else if short in r.java_defs {
+		def = r.java_defs[short]
+		builtin = true
+	}
+	if !builtin {
+		if short in ['air', 'cave_air', 'void_air', 'structure_void'] {
+			return 0
+		}
+		def = synthetic_java_def(short)
+	}
+	if def.name == 'air' {
+		return 0
+	}
+	reg_name := full_name(if builtin { def.name } else { short })
+	mut states := []StateEntry{cap: props.len}
+	for p in props {
+		states << StateEntry{
+			key:   p.key
+			value: state_string(p.value)
+		}
+	}
+	sort_states(mut states)
+	key := state_key(reg_name, states)
+	if key in r.by_key {
+		return r.by_key[key]
+	}
+	if r.infos.len >= 65535 {
+		return 0
+	}
+	mut bi := BlockInfo{
+		name:       reg_name
+		states:     states
+		def:        def
+		flags:      def.flags
+		emit:       def.emit
+		tint:       def.tint
+		display:    def.display
+		color:      def.color
+		java_props: props.clone()
+	}
+	derive_shape(mut bi)
+	id := BlockId(r.infos.len)
+	r.infos << bi
+	r.by_key[key] = id
+	if reg_name !in r.defaults {
+		r.defaults[reg_name] = id
 	}
 	return id
 }

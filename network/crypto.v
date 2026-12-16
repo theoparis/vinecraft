@@ -1,7 +1,5 @@
 module network
 
-import crypto.aes
-import crypto.cipher
 import crypto.md5
 import crypto.rand
 import crypto.sha1
@@ -10,23 +8,23 @@ import math.big
 import net.http
 
 struct AesCfb8 {
-	block cipher.Block
 mut:
-	state []u8
+	key   Aes128Key
+	state [16]u8
 }
 
-fn new_aes_cfb8(block cipher.Block, iv []u8) AesCfb8 {
-	return AesCfb8{
-		block: block
-		state: iv.clone()
+fn new_aes_cfb8(key []u8, iv []u8) AesCfb8 {
+	mut c := AesCfb8{
+		key: aes128_expand_key(key)
 	}
+	copy(mut c.state[..], iv[..16])
+	return c
 }
 
+@[direct_array_access]
 fn (mut c AesCfb8) encrypt(mut data []u8) {
-	mut out := []u8{len: 16}
 	for i in 0 .. data.len {
-		c.block.encrypt(mut out, c.state)
-		ct := data[i] ^ out[0]
+		ct := data[i] ^ aes128_keystream_byte(&c.key, c.state)
 		data[i] = ct
 		for j in 0 .. 15 {
 			c.state[j] = c.state[j + 1]
@@ -35,12 +33,11 @@ fn (mut c AesCfb8) encrypt(mut data []u8) {
 	}
 }
 
+@[direct_array_access]
 fn (mut c AesCfb8) decrypt(mut data []u8) {
-	mut out := []u8{len: 16}
 	for i in 0 .. data.len {
-		c.block.encrypt(mut out, c.state)
 		ct := data[i]
-		data[i] = ct ^ out[0]
+		data[i] = ct ^ aes128_keystream_byte(&c.key, c.state)
 		for j in 0 .. 15 {
 			c.state[j] = c.state[j + 1]
 		}
@@ -58,10 +55,9 @@ fn new_crypto_state(shared_secret []u8) !&CryptoState {
 	if shared_secret.len != 16 {
 		return error('invalid shared secret length: ${shared_secret.len}')
 	}
-	block := aes.new_cipher(shared_secret)!
 	return &CryptoState{
-		enc: new_aes_cfb8(block, shared_secret)
-		dec: new_aes_cfb8(block, shared_secret)
+		enc: new_aes_cfb8(shared_secret, shared_secret)
+		dec: new_aes_cfb8(shared_secret, shared_secret)
 	}
 }
 

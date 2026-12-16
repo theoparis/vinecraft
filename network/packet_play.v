@@ -261,9 +261,14 @@ fn (mut c ClientConnection) handle_set_health(payload []u8) !HealthEvent {
 
 fn (mut c ClientConnection) process_play_packet(pkt Packet) !PlayEvent {
 	ids := play_ids(c.protocol_version)
+	batch_finished, _, batch_received := chunk_batch_ids(c.protocol_version)
 	if pkt.id == ids.login {
 		c.parse_join_info(pkt.payload)!
 		c.logged_in_play = true
+		return PlayEvent(NoEvent{})
+	}
+	if pkt.id == batch_finished {
+		c.send_packet(batch_received, encode_f32(16.0))!
 		return PlayEvent(NoEvent{})
 	}
 	if pkt.id == ids.keep_alive {
@@ -355,6 +360,20 @@ pub fn (mut c ClientConnection) run() ! {
 	}
 }
 
+pub fn (mut c ClientConnection) send_client_tick_end() ! {
+	ids := play_ids(c.protocol_version)
+	if ids.sb_tick_end >= 0 {
+		c.send_packet(ids.sb_tick_end, []u8{})!
+	}
+}
+
+pub fn (mut c ClientConnection) send_player_loaded() ! {
+	ids := play_ids(c.protocol_version)
+	if ids.sb_player_loaded >= 0 {
+		c.send_packet(ids.sb_player_loaded, []u8{})!
+	}
+}
+
 pub fn (mut c ClientConnection) send_player_move(x f64, y f64, z f64, yaw_deg f32, pitch_deg f32, on_ground bool, rotated bool) ! {
 	ids := play_ids(c.protocol_version)
 	flags := u8(if on_ground { 0x01 } else { 0x00 })
@@ -370,11 +389,6 @@ pub fn (mut c ClientConnection) send_player_move(x f64, y f64, z f64, yaw_deg f3
 	} else {
 		payload << flags
 		c.send_packet(ids.sb_position, payload)!
-	}
-	// 26.3+ servers allow only one position-bearing movement packet per
-	// client tick; Client Tick End resets that counter.
-	if ids.sb_tick_end >= 0 {
-		c.send_packet(ids.sb_tick_end, []u8{})!
 	}
 }
 

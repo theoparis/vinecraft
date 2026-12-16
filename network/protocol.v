@@ -51,6 +51,7 @@ pub:
 	sb_keep_alive         i32
 	sb_configuration_ack  i32
 	sb_tick_end           i32 = -1
+	sb_player_loaded      i32 = -1
 	sb_confirm_teleport   i32
 	sb_position           i32
 	sb_position_look      i32
@@ -62,6 +63,25 @@ pub:
 
 fn is_supported_protocol(protocol int) bool {
 	return protocol >= min_protocol_version && protocol <= max_protocol_version
+}
+
+fn chunk_batch_ids(protocol int) (i32, i32, i32) {
+	if protocol <= 765 {
+		return 0x0c, 0x0d, 0x07
+	}
+	if protocol <= 767 {
+		return 0x0c, 0x0d, 0x08
+	}
+	if protocol <= 769 {
+		return 0x0c, 0x0d, 0x09
+	}
+	if protocol == 770 {
+		return 0x0b, 0x0c, 0x09
+	}
+	if protocol <= 774 {
+		return 0x0b, 0x0c, 0x0a
+	}
+	return 0x0b, 0x0c, 0x0b
 }
 
 fn config_ids(protocol int) ConfigIds {
@@ -252,6 +272,7 @@ fn play_ids(protocol int) PlayIds {
 			sb_use_item_on:        0x3c
 			sb_client_status:      0x0a
 			sb_chat_message:       0x07
+			sb_player_loaded:      0x2a
 		}
 	}
 	if protocol == 770 {
@@ -273,6 +294,7 @@ fn play_ids(protocol int) PlayIds {
 			sb_keep_alive:         0x1a
 			sb_configuration_ack:  0x0e
 			sb_tick_end:           0x0b
+			sb_player_loaded:      0x2a
 			sb_confirm_teleport:   0x00
 			sb_position:           0x1c
 			sb_position_look:      0x1d
@@ -301,6 +323,7 @@ fn play_ids(protocol int) PlayIds {
 			sb_keep_alive:         0x1b
 			sb_configuration_ack:  0x0f
 			sb_tick_end:           0x0c
+			sb_player_loaded:      0x2b
 			sb_confirm_teleport:   0x00
 			sb_position:           0x1d
 			sb_position_look:      0x1e
@@ -329,6 +352,7 @@ fn play_ids(protocol int) PlayIds {
 			sb_keep_alive:         0x1b
 			sb_configuration_ack:  0x0f
 			sb_tick_end:           0x0c
+			sb_player_loaded:      0x2b
 			sb_confirm_teleport:   0x00
 			sb_position:           0x1d
 			sb_position_look:      0x1e
@@ -357,6 +381,7 @@ fn play_ids(protocol int) PlayIds {
 			sb_keep_alive:         0x1c
 			sb_configuration_ack:  0x10
 			sb_tick_end:           0x0d
+			sb_player_loaded:      0x2c
 			sb_confirm_teleport:   0x00
 			sb_position:           0x1e
 			sb_position_look:      0x1f
@@ -384,6 +409,7 @@ fn play_ids(protocol int) PlayIds {
 		sb_keep_alive:         0x1c
 		sb_configuration_ack:  0x10
 		sb_tick_end:           0x0d
+		sb_player_loaded:      0x2c
 		sb_confirm_teleport:   0x00
 		sb_position:           0x1e
 		sb_position_look:      0x1f

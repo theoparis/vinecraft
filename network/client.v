@@ -5,6 +5,7 @@ import rand
 import sync
 import time
 import vinecraft.auth
+import vinecraft.blocks
 
 pub struct GameProfile {
 pub:
@@ -64,6 +65,7 @@ pub mut:
 	world_time            i64
 	world_age             i64
 	logged_in_play        bool
+	java_blocks           blocks.JavaBlockTable
 mut:
 	crypto       &CryptoState = unsafe { nil }
 	access_token string
@@ -71,11 +73,16 @@ mut:
 }
 
 pub fn (c &ClientConnection) close() {
+	net.shutdown(c.connection.handle, how: .read_and_write)
 	c.connection.close() or {}
 }
 
 pub fn (c &ClientConnection) free() {
 	c.close()
+}
+
+pub fn (c &ClientConnection) java_block_state(state_id int) ?blocks.JavaBlockState {
+	return c.java_blocks.state(state_id)
 }
 
 pub fn new(addr string) !&ClientConnection {
@@ -117,6 +124,9 @@ pub fn connect(addr string, config ConnectConfig) !&ClientConnection {
 	if !is_supported_protocol(protocol) {
 		return error('Unsupported server protocol version ${protocol} (supported: ${min_protocol_version}-${max_protocol_version}, Minecraft 1.20.2-26.3)')
 	}
+	java_blocks := blocks.load_java_block_table(protocol) or {
+		return error('failed to load Java block registry: ${err.msg()}')
+	}
 
 	identity := resolve_identity(config)!
 	connection := net.dial_tcp(address) or {
@@ -131,6 +141,7 @@ pub fn connect(addr string, config ConnectConfig) !&ClientConnection {
 		port:             port
 		protocol_version: protocol
 		state:            .handshaking
+		java_blocks:      java_blocks
 		profile:          GameProfile{
 			uuid: identity.uuid
 			name: identity.username

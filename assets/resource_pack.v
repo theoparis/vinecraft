@@ -128,6 +128,14 @@ pub fn (s PackStack) read(path string) ![]u8 {
 	return error('resource not found: ${path}')
 }
 
+// read_last reads a resource from the lowest-priority layer (the built-in pack).
+pub fn (s PackStack) read_last(path string) ![]u8 {
+	for i := s.layers.len - 1; i >= 0; i-- {
+		if data := s.layers[i].read(path) { return data }
+	}
+	return error('resource not found: ${path}')
+}
+
 pub fn (s PackStack) has(path string) bool {
 	for layer in s.layers { if layer.has(path) { return true } }
 	return false

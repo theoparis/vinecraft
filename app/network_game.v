@@ -19,15 +19,10 @@ fn (mut g Game) java_block_id(state_id int) blocks.BlockId {
 			return cached
 		}
 	}
-	block_name := network.java_block_name(state_id)
 	mut id := blocks.BlockId(0)
-	if block_name != '' && block_name != 'air' && block_name != 'cave_air' && block_name != 'void_air'
-		&& block_name != 'moving_piston' {
-		if mapped := g.java_name_cache[block_name] {
-			id = mapped
-		} else {
-			id = g.registry.lookup_or_register('minecraft:${block_name}', []blocks.StateEntry{})
-			g.java_name_cache[block_name] = id
+	if state := g.network_client.java_block_state(state_id) {
+		if state.name != '' && state.name !in ['air', 'cave_air', 'void_air', 'structure_void'] {
+			id = g.registry.lookup_or_register_java('minecraft:${state.name}', state.props)
 		}
 	}
 	if state_id >= g.java_block_cache.len {
@@ -140,6 +135,9 @@ fn (mut g Game) drain_network_events() {
 				g.ticks = event.time_of_day
 			}
 			network.HealthEvent {
+				if event.health < g.health {
+					g.damage_flash = 0.35
+				}
 				g.health = event.health
 				g.food = event.food
 			}
@@ -184,6 +182,8 @@ fn (mut g Game) send_network_movement(dt f64) {
 		g.network_last_pitch = pitch_deg
 		g.network_sent_any = true
 	}
+	mut client := g.network_client
+	client.send_client_tick_end() or { g.last_error = 'send tick end: ${err.msg()}' }
 }
 
 fn network_reader(mut g Game) {
@@ -209,13 +209,6 @@ pub fn new_network_game(opt cli.Options) !&Game {
 		username: opt.username
 	})!
 	mut w := world.new_network_world(reg)
-	mut name_cache := map[string]blocks.BlockId{}
-	for def in blocks.builtin_defs() {
-		id := reg.find(def.name)
-		if id != 0 {
-			name_cache[def.java_name()] = id
-		}
-	}
 	hotbar, selected := initial_hotbar(reg, none)
 	player_creative := client.game_mode == 1 || client.join_info.game_mode == 1
 	mut g := &Game{
@@ -236,7 +229,6 @@ pub fn new_network_game(opt cli.Options) !&Game {
 		spawn_pending:    false
 		had_saved_player: true
 		script:           new_script(opt.script)
-		java_name_cache:  name_cache
 		java_block_cache: []blocks.BlockId{len: 32768, init: java_block_unmapped}
 	}
 	g.player_state.creative = player_creative

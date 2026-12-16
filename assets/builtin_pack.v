@@ -32,12 +32,8 @@ pub fn make_builtin_pack() PackSource {
 	} {
 		files[root + 'models/block/' + name + '.json'] = value.bytes()
 	}
-	files[root + 'models/block/wall_torch.json'] = model_json(mp + 'template_torch_wall', {
-		'torch': mp + 'torch'
-	}).bytes()
-	files[root + 'blockstates/wall_torch.json'] = '{"variants":{"facing=east":{"model":"minecraft:block/wall_torch"},"facing=south":{"model":"minecraft:block/wall_torch","y":90},"facing=west":{"model":"minecraft:block/wall_torch","y":180},"facing=north":{"model":"minecraft:block/wall_torch","y":270}}}'.bytes()
 	mut recipes := map[string]blocks.TexRecipe{}
-	for d in blocks.builtin_defs() {
+	for d in blocks.pack_defs() {
 		if d.kind == .air { continue }
 		for recipe in d.recipes { if recipe.name !in recipes { recipes[recipe.name] = recipe } }
 		n := d.java_name()
@@ -69,13 +65,17 @@ pub fn make_builtin_pack() PackSource {
 				tex['bottom'] = mp + d.tex[2]
 				if d.kind == .slab {
 					files[root + 'models/block/' + n + '_top.json'] = model_json(mp + 'slab_top', tex).bytes()
-					state = '{"variants":{"type=bottom":{"model":"${mp}${n}"},"type=top":{"model":"${mp}${n}_top"},"type=double":{"model":"${mp}${n}"}}}'
+					files[root + 'models/block/' + n + '_double.json'] = model_json(mp + 'cube_bottom_top', tex).bytes()
+					state = '{"variants":{"type=bottom":{"model":"${mp}${n}"},"type=top":{"model":"${mp}${n}_top"},"type=double":{"model":"${mp}${n}_double"}}}'
 				} else if d.kind == .stairs {
 					mut variants := []string{}
 					for half in ['bottom', 'top'] {
 						for i, facing in ['east', 'south', 'west', 'north'] {
-							x := if half == 'top' { ',"x":180' } else { '' }
-							variants << '"facing=${facing},half=${half},shape=straight":{"model":"${mp}${n}","y":${i * 90}${x}}'
+							for shape in ['straight', 'inner_left', 'inner_right', 'outer_left',
+								'outer_right'] {
+								x := if half == 'top' { ',"x":180' } else { '' }
+								variants << '"facing=${facing},half=${half},shape=${shape}":{"model":"${mp}${n}","y":${i * 90}${x}}'
+							}
 						}
 					}
 					state = '{"variants":{${variants.join(',')}}}'
@@ -86,8 +86,15 @@ pub fn make_builtin_pack() PackSource {
 				tex['cross'] = mp + d.tex[0]
 			}
 			.torch {
-				parent = 'template_torch'
-				tex['torch'] = mp + d.tex[0]
+				if n.ends_with('_wall_torch') || n == 'wall_torch' {
+					files[model_path] = model_json(mp + 'template_torch_wall', {
+						'torch': mp + d.tex[0]
+					}).bytes()
+					state = '{"variants":{"facing=east":{"model":"${mp}${n}"},"facing=south":{"model":"${mp}${n}","y":90},"facing=west":{"model":"${mp}${n}","y":180},"facing=north":{"model":"${mp}${n}","y":270}}}'
+				} else {
+					parent = 'template_torch'
+					tex['torch'] = mp + d.tex[0]
+				}
 			}
 			.grass {
 				mut base := []string{}

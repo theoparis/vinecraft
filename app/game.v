@@ -31,61 +31,62 @@ pub struct Game {
 pub:
 	options cli.Options
 pub mut:
-	world                &world.World        = unsafe { nil }
-	store                &storage.LevelStore = unsafe { nil }
-	registry             &blocks.Registry    = unsafe { nil }
-	generator            &worldgen.WorldGen  = unsafe { nil }
-	player_state         gameplay.Player
-	camera               render.Camera
-	hit                  gameplay.RayHit
-	updates              gameplay.BlockUpdates
-	script               Script
-	screen               Screen = .loading
-	hotbar               [9]blocks.BlockId
-	selected             int
-	radius               int = 10
-	ticks                i64 = 1000
-	frozen               bool
-	show_debug_info      bool
-	show_hud             bool = true
-	spawn_pending        bool = true
-	had_saved_player     bool
-	quit_requested       bool
-	pending_screenshot   string
-	renderer_idle        bool
-	broken               []BrokenBlock
-	name_timer           f64
-	toast_timer          f64
-	toast                string
-	fps                  f64
-	frame_ms             f64
-	threads              int
-	autosave_timer       f64
-	physics_accum        f64
-	update_accum         f64
-	tick_accum           f64
-	break_cooldown       f64
-	place_cooldown       f64
-	last_error           string
-	health               f32                       = 20
-	food                 int                       = 20
-	network_client       &network.ClientConnection = unsafe { nil }
-	network_thread       thread
-	network_mutex        sync.Mutex
-	network_events       []network.PlayEvent
-	network_error        string
-	network_closing      bool
-	network_has_position bool
-	network_move_accum   f64
-	network_last_x       f64
-	network_last_y       f64
-	network_last_z       f64
-	network_last_yaw     f32
-	network_last_pitch   f32
-	network_sent_any     bool
-	network_chat         []string
-	java_block_cache     []blocks.BlockId
-	java_name_cache      map[string]blocks.BlockId
+	world                      &world.World        = unsafe { nil }
+	store                      &storage.LevelStore = unsafe { nil }
+	registry                   &blocks.Registry    = unsafe { nil }
+	generator                  &worldgen.WorldGen  = unsafe { nil }
+	player_state               gameplay.Player
+	camera                     render.Camera
+	hit                        gameplay.RayHit
+	updates                    gameplay.BlockUpdates
+	script                     Script
+	screen                     Screen = .loading
+	hotbar                     [9]blocks.BlockId
+	selected                   int
+	radius                     int = 10
+	ticks                      i64 = 1000
+	frozen                     bool
+	show_debug_info            bool
+	show_hud                   bool = true
+	spawn_pending              bool = true
+	had_saved_player           bool
+	quit_requested             bool
+	pending_screenshot         string
+	renderer_idle              bool
+	broken                     []BrokenBlock
+	name_timer                 f64
+	toast_timer                f64
+	toast                      string
+	fps                        f64
+	frame_ms                   f64
+	threads                    int
+	autosave_timer             f64
+	damage_flash               f64
+	physics_accum              f64
+	update_accum               f64
+	tick_accum                 f64
+	break_cooldown             f64
+	place_cooldown             f64
+	last_error                 string
+	health                     f32                       = 20
+	food                       int                       = 20
+	network_client             &network.ClientConnection = unsafe { nil }
+	network_thread             thread
+	network_mutex              sync.Mutex
+	network_events             []network.PlayEvent
+	network_error              string
+	network_closing            bool
+	network_has_position       bool
+	network_player_loaded_sent bool
+	network_move_accum         f64
+	network_last_x             f64
+	network_last_y             f64
+	network_last_z             f64
+	network_last_yaw           f32
+	network_last_pitch         f32
+	network_sent_any           bool
+	network_chat               []string
+	java_block_cache           []blocks.BlockId
 }
 
 pub fn (g &Game) player() &gameplay.Player { return unsafe { &g.player_state } }
@@ -189,6 +190,40 @@ pub fn (mut g Game) request_screenshot(path string) { g.pending_screenshot = pat
 
 pub fn (mut g Game) quit() { g.quit_requested = true }
 
+pub fn (mut g Game) damage_player(amount f32) {
+	if amount <= 0 || g.network_client != unsafe { nil } {
+		return
+	}
+	g.health = f32(math.max(0.0, f64(g.health - amount)))
+	g.damage_flash = 0.35
+	if g.health <= 0 {
+		g.respawn()
+	}
+}
+
+fn (mut g Game) respawn() {
+	g.health = 20
+	g.food = 20
+	g.damage_flash = 0.5
+	g.player_state.vel = gameplay.Vec3{}
+	g.player_state.on_ground = false
+	g.player_state.flying = false
+	g.player_state.fall_distance = 0
+	g.player_state.pending_fall_damage = 0
+	g.physics_accum = 0
+	if g.store != unsafe { nil } && g.store.info.spawn_set {
+		g.player_state.pos = gameplay.Vec3{
+			x: f64(g.store.info.spawn_x) + 0.5
+			y: f64(g.store.info.spawn_y) + 0.01
+			z: f64(g.store.info.spawn_z) + 0.5
+		}
+		g.screen = .loading
+		g.spawn_pending = true
+	}
+	g.toast = 'Respawned'
+	g.toast_timer = 2
+}
+
 pub fn (mut g Game) save() { g.save_all(true) or { g.last_error = err.msg() } }
 
 pub fn (mut g Game) save_all(wait bool) ! {
@@ -218,6 +253,11 @@ pub fn (mut g Game) update(dt f64, now f64, input gameplay.MoveInput, left bool,
 		if g.network_client != unsafe { nil } {
 			if g.network_has_position && g.world.column_loaded(cx, cz) {
 				g.screen = .playing
+				if !g.network_player_loaded_sent {
+					mut client := g.network_client
+					client.send_player_loaded() or { g.last_error = 'send player loaded: ${err.msg()}' }
+					g.network_player_loaded_sent = true
+				}
 			}
 			return
 		}
@@ -249,6 +289,11 @@ pub fn (mut g Game) update(dt f64, now f64, input gameplay.MoveInput, left bool,
 	mut steps := 0
 	for g.physics_accum >= 1.0 / 60.0 && steps < 6 {
 		g.player_state.update(1.0 / 60.0, movement, gameplay.World(g.world))
+		if g.player_state.pending_fall_damage > 0 {
+			damage := g.player_state.pending_fall_damage
+			g.player_state.pending_fall_damage = 0
+			g.damage_player(damage)
+		}
 		g.physics_accum -= 1.0 / 60.0
 		steps++
 	}
@@ -306,6 +351,7 @@ pub fn (mut g Game) update(dt f64, now f64, input gameplay.MoveInput, left bool,
 	}
 	g.name_timer = math.max(0, g.name_timer - dt)
 	g.toast_timer = math.max(0, g.toast_timer - dt)
+	g.damage_flash = math.max(0, g.damage_flash - dt)
 	g.autosave_timer += dt
 	if g.autosave_timer > 30 {
 		g.autosave_timer = 0
