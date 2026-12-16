@@ -139,7 +139,7 @@ fn frame(data voidptr) {
 		}
 	}
 	rt.ui.begin(sapp.width(), sapp.height())
-	draw_ui(mut rt.ui, rt.gui, mut rt.game, mut rt.models, rt.renderer.atlas_image().id, rt.renderer.stats, mut rt.input, rt.catalog, now)
+	draw_ui(mut rt.ui, mut rt.gui, mut rt.game, mut rt.models, rt.renderer.atlas_image().id, rt.renderer.stats, mut rt.input, rt.catalog, now)
 	rt.ui_gpu.draw(&rt.ui)
 	gfx.end_pass()
 	if rt.game.pending_screenshot != '' {

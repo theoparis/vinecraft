@@ -101,6 +101,125 @@ fn (mut g Game) apply_block_state(x int, y int, z int, state_id int) {
 	g.world.set_block(x, y, z, id)
 }
 
+pub fn (mut g Game) net_item_to_stack(item network.NetItemStack) gameplay.ItemStack {
+	if item.empty() || g.network_client == unsafe { nil } {
+		return gameplay.ItemStack{}
+	}
+	item_name := g.network_client.java_item_name(item.item_id)
+	if item_name == '' || item_name == 'air' {
+		return gameplay.ItemStack{}
+	}
+	id := g.registry.lookup_or_register_java('minecraft:${item_name}', [])
+	if id == 0 {
+		return gameplay.ItemStack{}
+	}
+	return gameplay.ItemStack{
+		id:    id
+		count: item.count
+	}
+}
+
+pub fn (g &Game) stack_to_net_item(stack gameplay.ItemStack) network.NetItemStack {
+	if stack.empty() || g.network_client == unsafe { nil } {
+		return network.NetItemStack{}
+	}
+	info := g.registry.info(stack.id)
+	java_name := if info.def.java != '' { info.def.java } else { info.name }
+	item_id := g.network_client.java_item_id(java_name)
+	if item_id <= 0 {
+		return network.NetItemStack{}
+	}
+	return network.NetItemStack{
+		item_id: item_id
+		count:   stack.count
+	}
+}
+
+// player_container_slot maps a local Inventory slot index (0..8 hotbar, 9..35 main)
+// to a Java Edition player container (window 0) slot index.
+pub fn player_container_slot(local_slot int) int {
+	if local_slot >= 0 && local_slot < gameplay.hotbar_slots {
+		return 36 + local_slot
+	}
+	return local_slot
+}
+
+fn (mut g Game) apply_container_slot(window_id int, slot int, item network.NetItemStack) {
+	stack := g.net_item_to_stack(item)
+	if window_id == -1 && slot == -1 {
+		g.inventory.cursor = stack
+		return
+	}
+	if window_id == -2 {
+		g.apply_player_inventory_slot(slot, stack)
+		return
+	}
+	if window_id != 0 {
+		return
+	}
+	if slot >= 1 && slot <= 4 {
+		g.inventory.craft[slot - 1] = stack
+	} else if slot >= 5 && slot <= 8 {
+		g.inventory.armor[slot - 5] = stack
+	} else if slot >= 9 && slot <= 35 {
+		g.inventory.slots[slot] = stack
+	} else if slot >= 36 && slot <= 44 {
+		g.inventory.slots[slot - 36] = stack
+	} else if slot == 45 {
+		g.inventory.offhand = stack
+	}
+}
+
+fn (mut g Game) apply_player_inventory_slot(slot int, stack gameplay.ItemStack) {
+	if slot >= 0 && slot < gameplay.total_slots {
+		g.inventory.slots[slot] = stack
+	} else if slot >= 36 && slot <= 39 {
+		g.inventory.armor[slot - 36] = stack
+	} else if slot == 40 {
+		g.inventory.offhand = stack
+	}
+}
+
+pub fn (mut g Game) sync_network_creative_slot(window_slot int, stack gameplay.ItemStack) {
+	if g.network_client == unsafe { nil } || !g.player_state.game_mode.is_creative() {
+		return
+	}
+	mut client := g.network_client
+	client.send_set_creative_slot(window_slot, g.stack_to_net_item(stack)) or {
+		g.last_error = 'creative slot: ${err.msg()}'
+	}
+}
+
+pub fn (mut g Game) sync_network_container_click(window_slot int, button int, mode int, changed_slots []int) {
+	if g.network_client == unsafe { nil } {
+		return
+	}
+	mut client := g.network_client
+	mut changed := []network.ChangedSlot{cap: changed_slots.len}
+	for ws in changed_slots {
+		mut stack := gameplay.ItemStack{}
+		if ws >= 1 && ws <= 4 {
+			stack = g.inventory.craft[ws - 1]
+		} else if ws >= 5 && ws <= 8 {
+			stack = g.inventory.armor[ws - 5]
+		} else if ws >= 9 && ws <= 35 {
+			stack = g.inventory.slots[ws]
+		} else if ws >= 36 && ws <= 44 {
+			stack = g.inventory.slots[ws - 36]
+		} else if ws == 45 {
+			stack = g.inventory.offhand
+		}
+		changed << network.ChangedSlot{
+			slot: i16(ws)
+			item: g.stack_to_net_item(stack)
+		}
+	}
+	carried := g.stack_to_net_item(g.inventory.cursor)
+	client.send_container_click(0, client.container_state_id, window_slot, button, mode, changed, carried) or {
+		g.last_error = 'container click: ${err.msg()}'
+	}
+}
+
 fn (mut g Game) push_network_chat(message string) {
 	if message.trim_space() == '' {
 		return
@@ -173,6 +292,30 @@ fn (mut g Game) drain_network_events() {
 			network.GameModeEvent {
 				g.set_game_mode(gameplay.game_mode_from_int(event.mode))
 			}
+			network.ContainerContentEvent {
+				if event.window_id == 0 {
+					for i, item in event.items {
+						g.apply_container_slot(0, i, item)
+					}
+					g.inventory.cursor = g.net_item_to_stack(event.carried)
+				}
+			}
+			network.ContainerSlotEvent {
+				g.apply_container_slot(event.window_id, event.slot, event.item)
+			}
+			network.SetHeldSlotEvent {
+				if event.slot >= 0 && event.slot < gameplay.hotbar_slots {
+					g.selected = event.slot
+					g.name_timer = 2
+				}
+			}
+			network.SetCursorItemEvent {
+				g.inventory.cursor = g.net_item_to_stack(event.item)
+			}
+			network.SetPlayerInventoryEvent {
+				g.apply_player_inventory_slot(event.slot, g.net_item_to_stack(event.item))
+			}
+			network.BlockChangedAckEvent {}
 			network.DisconnectEvent {
 				g.last_error = 'disconnected: ${event.reason}'
 				g.quit_requested = true
@@ -238,7 +381,12 @@ pub fn new_network_game(opt cli.Options) !&Game {
 		username: opt.username
 	})!
 	mut w := world.new_network_world(reg)
-	inventory, selected := initial_inventory(reg, none)
+	inventory := gameplay.Inventory{}
+	selected := if client.held_slot >= 0 && client.held_slot < gameplay.hotbar_slots {
+		client.held_slot
+	} else {
+		0
+	}
 	raw_mode := if client.game_mode != 0 { client.game_mode } else { client.join_info.game_mode }
 	mode := gameplay.game_mode_from_int(raw_mode)
 	mut g := &Game{

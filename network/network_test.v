@@ -811,3 +811,70 @@ fn test_chunk_batch_finished_sends_received() ! {
 	client.close()
 	listener.close() or {}
 }
+
+fn test_java_item_tables_and_slot_codecs() ! {
+	for proto in [764, 767, 770, 775, 777] {
+		table := blocks.load_java_item_table(proto)!
+		assert table.name(0) == 'air'
+		assert table.name(1) == 'stone'
+		assert table.id('stone') == 1
+		assert table.id('minecraft:stone') == 1
+		assert table.id('dirt') > 1
+	}
+
+	// Slot round-trip on 764 (1.20.2 NBT format) and 777 (26.3 component format).
+	for proto in [764, 777] {
+		empty_bytes := encode_slot(NetItemStack{}, proto)
+		mut er := new_packet_reader(empty_bytes)
+		es, ok0 := decode_slot(mut er, proto)!
+		assert ok0 && es.empty()
+
+		item := NetItemStack{ item_id: 1, count: 16 }
+		bytes := encode_slot(item, proto)
+		mut ir := new_packet_reader(bytes)
+		ds, ok1 := decode_slot(mut ir, proto)!
+		assert ok1 && ds.item_id == 1 && ds.count == 16
+	}
+
+	// ContainerSetContent + ContainerSetSlot + SetHeldSlot + SetCursorItem + SetPlayerInventory on 777.
+	mut c777 := ClientConnection{
+		connection:       unsafe { nil }
+		protocol_version: 777
+	}
+	mut content := encode_container_id(0, 777)
+	content << encode_varint(42) // state_id
+	content << encode_varint(2) // 2 slots
+	content << encode_slot(NetItemStack{}, 777)
+	content << encode_slot(NetItemStack{ item_id: 1, count: 32 }, 777)
+	content << encode_slot(NetItemStack{ item_id: 2, count: 5 }, 777) // carried
+	ce := c777.handle_container_set_content(content)!
+	assert ce.window_id == 0 && ce.state_id == 42 && c777.container_state_id == 42
+	assert ce.items.len == 2 && ce.items[0].empty() && ce.items[1].item_id == 1 && ce.items[1].count == 32
+	assert ce.carried.item_id == 2 && ce.carried.count == 5
+
+	mut slot_pkt := encode_container_id(0, 777)
+	slot_pkt << encode_varint(43)
+	slot_pkt << encode_i16(36)
+	slot_pkt << encode_slot(NetItemStack{ item_id: 1, count: 64 }, 777)
+	se := c777.handle_container_set_slot(slot_pkt)!
+	assert se.window_id == 0 && se.state_id == 43 && se.slot == 36 && se.item.item_id == 1 && se.item.count == 64
+
+	he := c777.handle_set_held_slot(encode_varint(4))!
+	assert he.slot == 4 && c777.held_slot == 4
+
+	cur := c777.handle_set_cursor_item(encode_slot(NetItemStack{ item_id: 3, count: 7 }, 777))!
+	assert cur.item.item_id == 3 && cur.item.count == 7
+
+	mut pinv := encode_varint(2)
+	pinv << encode_slot(NetItemStack{ item_id: 4, count: 12 }, 777)
+	pe := c777.handle_set_player_inventory(pinv)!
+	assert pe.slot == 2 && pe.item.item_id == 4 && pe.item.count == 12
+
+	// Protocol 764 uses i8 for SetHeldSlot.
+	mut c764 := ClientConnection{
+		connection:       unsafe { nil }
+		protocol_version: 764
+	}
+	he764 := c764.handle_set_held_slot([u8(6)])!
+	assert he764.slot == 6
+}

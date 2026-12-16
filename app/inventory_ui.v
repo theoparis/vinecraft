@@ -367,30 +367,102 @@ pub fn (mut state InventoryUiState) handle_click(mut g Game, catalog &CreativeCa
 		}
 		.catalog {
 			if hit.id != 0 {
+				before := g.inventory.slots
 				g.inventory.click_creative_item(hit.id, right, shift)
 				g.name_timer = 2
+				if shift && g.network_client != unsafe { nil } {
+					for i in 0 .. gameplay.total_slots {
+						if g.inventory.slots[i] != before[i] {
+							g.sync_network_creative_slot(player_container_slot(i), g.inventory.slots[i])
+						}
+					}
+				}
 			} else if !g.inventory.cursor.empty() {
 				g.inventory.cursor = gameplay.ItemStack{}
 			}
 		}
 		.slot {
+			before := g.inventory.slots
 			g.inventory.click_slot(hit.index, right, shift)
+			if g.network_client != unsafe { nil } {
+				ws := player_container_slot(hit.index)
+				if g.player_state.game_mode.is_creative() {
+					for i in 0 .. gameplay.total_slots {
+						if g.inventory.slots[i] != before[i] {
+							g.sync_network_creative_slot(player_container_slot(i), g.inventory.slots[i])
+						}
+					}
+				} else {
+					mut changed := []int{}
+					for i in 0 .. gameplay.total_slots {
+						if g.inventory.slots[i] != before[i] {
+							changed << player_container_slot(i)
+						}
+					}
+					mode := if shift { 1 } else { 0 }
+					btn := if right { 1 } else { 0 }
+					g.sync_network_container_click(ws, btn, mode, changed)
+				}
+			}
 		}
 		.armor {
 			g.inventory.click_aux_slot(mut g.inventory.armor[hit.index], right, shift)
+			if g.network_client != unsafe { nil } {
+				ws := 5 + hit.index
+				if g.player_state.game_mode.is_creative() {
+					g.sync_network_creative_slot(ws, g.inventory.armor[hit.index])
+				} else {
+					g.sync_network_container_click(ws, if right { 1 } else { 0 }, if shift {
+						1
+					} else {
+						0
+					}, [ws])
+				}
+			}
 		}
 		.offhand {
 			g.inventory.click_aux_slot(mut g.inventory.offhand, right, shift)
+			if g.network_client != unsafe { nil } {
+				if g.player_state.game_mode.is_creative() {
+					g.sync_network_creative_slot(45, g.inventory.offhand)
+				} else {
+					g.sync_network_container_click(45, if right { 1 } else { 0 }, if shift {
+						1
+					} else {
+						0
+					}, [45])
+				}
+			}
 		}
 		.craft {
 			g.inventory.click_aux_slot(mut g.inventory.craft[hit.index], right, shift)
+			if g.network_client != unsafe { nil } && !g.player_state.game_mode.is_creative() {
+				ws := 1 + hit.index
+				g.sync_network_container_click(ws, if right { 1 } else { 0 }, if shift {
+					1
+				} else {
+					0
+				}, [ws])
+			}
 		}
 		.craft_out {
 			g.inventory.take_craft_result(g.registry, shift)
+			if g.network_client != unsafe { nil } && !g.player_state.game_mode.is_creative() {
+				g.sync_network_container_click(0, if right { 1 } else { 0 }, if shift {
+					1
+				} else {
+					0
+				}, [0])
+			}
 		}
 		.delete_slot {
 			if shift {
 				g.inventory.clear_all()
+				if g.network_client != unsafe { nil } {
+					for ws in 5 .. 46 {
+						g.sync_network_creative_slot(ws, gameplay.ItemStack{})
+					}
+				}
 			} else {
 				g.inventory.cursor = gameplay.ItemStack{}
 			}
@@ -416,11 +488,24 @@ pub fn (mut state InventoryUiState) handle_number_key(mut g Game, catalog &Creat
 		.catalog {
 			if hit.id != 0 {
 				g.inventory.set_slot(hotbar_idx, hit.id, gameplay.max_stack_size)
+				if g.network_client != unsafe { nil } {
+					g.sync_network_creative_slot(player_container_slot(hotbar_idx), g.inventory.slots[hotbar_idx])
+				}
 				g.select_slot(hotbar_idx)
 			}
 		}
 		.slot {
 			g.inventory.swap_with_hotbar(hit.index, hotbar_idx)
+			if g.network_client != unsafe { nil } {
+				ws := player_container_slot(hit.index)
+				hw := player_container_slot(hotbar_idx)
+				if g.player_state.game_mode.is_creative() {
+					g.sync_network_creative_slot(ws, g.inventory.slots[hit.index])
+					g.sync_network_creative_slot(hw, g.inventory.slots[hotbar_idx])
+				} else {
+					g.sync_network_container_click(ws, hotbar_idx, 2, [ws, hw])
+				}
+			}
 		}
 		.armor {
 			g.inventory.swap_aux_with_hotbar(mut g.inventory.armor[hit.index], hotbar_idx)
@@ -464,11 +549,11 @@ fn draw_stack_count(mut ui render.Ui, x f32, y f32, count int) {
 	ui.text(label, x + 17 - tw, y + 9, 0xffffffff, true, 1)
 }
 
-fn draw_slot_item(mut ui render.Ui, stack gameplay.ItemStack, sx f32, sy f32, atlas u32, reg &blocks.Registry, mut block_models models.BlockModels) {
+fn draw_slot_item(mut ui render.Ui, mut gui render.GuiAssets, stack gameplay.ItemStack, sx f32, sy f32, atlas u32, reg &blocks.Registry, mut block_models models.BlockModels) {
 	if stack.empty() {
 		return
 	}
-	ui.block_icon(stack.id, sx + 1, sy + 1, 16, atlas, reg, mut block_models)
+	ui.item_or_block_icon(mut gui, stack.id, sx + 1, sy + 1, 16, atlas, reg, mut block_models)
 	draw_stack_count(mut ui, sx, sy, stack.count)
 }
 
@@ -595,7 +680,7 @@ fn draw_creative_tab(mut ui render.Ui, gui render.GuiAssets, tab CreativeTabDef,
 	}
 }
 
-pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut block_models models.BlockModels, atlas u32, mut state InventoryUiState, catalog CreativeCatalog, gx f32, gy f32, now f64) {
+pub fn draw_inventory_ui(mut ui render.Ui, mut gui render.GuiAssets, mut g Game, mut block_models models.BlockModels, atlas u32, mut state InventoryUiState, catalog CreativeCatalog, gx f32, gy f32, now f64) {
 	w := ui.width
 	h := ui.height
 	ui.rect(0, 0, w, h, 0x90000000)
@@ -643,7 +728,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 						ui.sprite_full(armor_icons[i], sx + 1, sy + 1, 16, 16, 0xffffffff)
 					}
 				} else {
-					draw_slot_item(mut ui, g.inventory.armor[i], sx, sy, atlas, g.registry, mut block_models)
+					draw_slot_item(mut ui, mut gui, g.inventory.armor[i], sx, sy, atlas, g.registry, mut block_models)
 				}
 				if hovered { draw_slot_highlight_front(mut ui, gui, sx, sy) }
 			}
@@ -658,7 +743,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 					ui.sprite_full(gui.slot_shield, ox + 1, oy + 1, 16, 16, 0xffffffff)
 				}
 			} else {
-				draw_slot_item(mut ui, g.inventory.offhand, ox, oy, atlas, g.registry, mut block_models)
+				draw_slot_item(mut ui, mut gui, g.inventory.offhand, ox, oy, atlas, g.registry, mut block_models)
 			}
 			if oh_hov { draw_slot_highlight_front(mut ui, gui, ox, oy) }
 
@@ -671,7 +756,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 					if bg_tex.id == 0 { draw_fallback_slot(mut ui, sx, sy) }
 					hov := hit.kind == .slot && hit.index == idx
 					if hov { draw_slot_highlight_back(mut ui, gui, sx, sy) }
-					draw_slot_item(mut ui, g.inventory.slots[idx], sx, sy, atlas, g.registry, mut block_models)
+					draw_slot_item(mut ui, mut gui, g.inventory.slots[idx], sx, sy, atlas, g.registry, mut block_models)
 					if hov { draw_slot_highlight_front(mut ui, gui, sx, sy) }
 				}
 			}
@@ -682,7 +767,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 				if bg_tex.id == 0 { draw_fallback_slot(mut ui, sx, sy) }
 				hov := hit.kind == .slot && hit.index == c
 				if hov { draw_slot_highlight_back(mut ui, gui, sx, sy) }
-				draw_slot_item(mut ui, g.inventory.slots[c], sx, sy, atlas, g.registry, mut block_models)
+				draw_slot_item(mut ui, mut gui, g.inventory.slots[c], sx, sy, atlas, g.registry, mut block_models)
 				if hov { draw_slot_highlight_front(mut ui, gui, sx, sy) }
 			}
 			// Delete item slot (X)
@@ -732,7 +817,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 					hov := hit.kind == .catalog && hit.index == idx
 					if hov { draw_slot_highlight_back(mut ui, gui, sx, sy) }
 					if idx < items.len {
-						ui.block_icon(items[idx], sx + 1, sy + 1, 16, atlas, g.registry, mut block_models)
+						ui.item_or_block_icon(mut gui, items[idx], sx + 1, sy + 1, 16, atlas, g.registry, mut block_models)
 					}
 					if hov { draw_slot_highlight_front(mut ui, gui, sx, sy) }
 				}
@@ -766,7 +851,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 				if bg_tex.id == 0 { draw_fallback_slot(mut ui, sx, sy) }
 				hov := hit.kind == .slot && hit.index == c
 				if hov { draw_slot_highlight_back(mut ui, gui, sx, sy) }
-				draw_slot_item(mut ui, g.inventory.slots[c], sx, sy, atlas, g.registry, mut block_models)
+				draw_slot_item(mut ui, mut gui, g.inventory.slots[c], sx, sy, atlas, g.registry, mut block_models)
 				if hov { draw_slot_highlight_front(mut ui, gui, sx, sy) }
 			}
 		}
@@ -794,7 +879,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 					ui.sprite_full(armor_icons[i], sx + 1, sy + 1, 16, 16, 0xffffffff)
 				}
 			} else {
-				draw_slot_item(mut ui, g.inventory.armor[i], sx, sy, atlas, g.registry, mut block_models)
+				draw_slot_item(mut ui, mut gui, g.inventory.armor[i], sx, sy, atlas, g.registry, mut block_models)
 			}
 			if hov { draw_slot_highlight_front(mut ui, gui, sx, sy) }
 		}
@@ -809,7 +894,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 				ui.sprite_full(gui.slot_shield, ox + 1, oy + 1, 16, 16, 0xffffffff)
 			}
 		} else {
-			draw_slot_item(mut ui, g.inventory.offhand, ox, oy, atlas, g.registry, mut block_models)
+			draw_slot_item(mut ui, mut gui, g.inventory.offhand, ox, oy, atlas, g.registry, mut block_models)
 		}
 		if oh_hov { draw_slot_highlight_front(mut ui, gui, ox, oy) }
 
@@ -822,7 +907,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 				if gui.inventory.id == 0 { draw_fallback_slot(mut ui, sx, sy) }
 				hov := hit.kind == .craft && hit.index == idx
 				if hov { draw_slot_highlight_back(mut ui, gui, sx, sy) }
-				draw_slot_item(mut ui, g.inventory.craft[idx], sx, sy, atlas, g.registry, mut block_models)
+				draw_slot_item(mut ui, mut gui, g.inventory.craft[idx], sx, sy, atlas, g.registry, mut block_models)
 				if hov { draw_slot_highlight_front(mut ui, gui, sx, sy) }
 			}
 		}
@@ -833,7 +918,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 		out_hov := hit.kind == .craft_out
 		if out_hov { draw_slot_highlight_back(mut ui, gui, out_x, out_y) }
 		craft_out := g.inventory.craft_result(g.registry)
-		draw_slot_item(mut ui, craft_out, out_x, out_y, atlas, g.registry, mut block_models)
+		draw_slot_item(mut ui, mut gui, craft_out, out_x, out_y, atlas, g.registry, mut block_models)
 		if out_hov { draw_slot_highlight_front(mut ui, gui, out_x, out_y) }
 
 		// 3x9 main inventory
@@ -845,7 +930,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 				if gui.inventory.id == 0 { draw_fallback_slot(mut ui, sx, sy) }
 				hov := hit.kind == .slot && hit.index == idx
 				if hov { draw_slot_highlight_back(mut ui, gui, sx, sy) }
-				draw_slot_item(mut ui, g.inventory.slots[idx], sx, sy, atlas, g.registry, mut block_models)
+				draw_slot_item(mut ui, mut gui, g.inventory.slots[idx], sx, sy, atlas, g.registry, mut block_models)
 				if hov { draw_slot_highlight_front(mut ui, gui, sx, sy) }
 			}
 		}
@@ -856,7 +941,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 			if gui.inventory.id == 0 { draw_fallback_slot(mut ui, sx, sy) }
 			hov := hit.kind == .slot && hit.index == c
 			if hov { draw_slot_highlight_back(mut ui, gui, sx, sy) }
-			draw_slot_item(mut ui, g.inventory.slots[c], sx, sy, atlas, g.registry, mut block_models)
+			draw_slot_item(mut ui, mut gui, g.inventory.slots[c], sx, sy, atlas, g.registry, mut block_models)
 			if hov { draw_slot_highlight_front(mut ui, gui, sx, sy) }
 		}
 	}
@@ -904,7 +989,7 @@ pub fn draw_inventory_ui(mut ui render.Ui, gui render.GuiAssets, mut g Game, mut
 
 	// Render held cursor item on top of slots
 	if !g.inventory.cursor.empty() {
-		draw_slot_item(mut ui, g.inventory.cursor, gx - 9, gy - 9, atlas, g.registry, mut block_models)
+		draw_slot_item(mut ui, mut gui, g.inventory.cursor, gx - 9, gy - 9, atlas, g.registry, mut block_models)
 	}
 	if tooltip.len > 0 {
 		draw_tooltip(mut ui, tooltip, gx, gy)

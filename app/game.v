@@ -165,6 +165,7 @@ pub fn (mut g Game) break_block() {
 				g.last_error = 'break block: ${err.msg()}'
 			}
 		}
+		client.send_swing(0) or {}
 		return
 	}
 	mut w := gameplay.World(g.world)
@@ -195,6 +196,7 @@ pub fn (mut g Game) place_block() {
 		client.send_use_item_on(g.hit.x, g.hit.y, g.hit.z, g.hit.face, cx, cy, cz) or {
 			g.last_error = 'place block: ${err.msg()}'
 		}
+		client.send_swing(0) or {}
 		return
 	}
 	held := g.inventory.hotbar_id(g.selected)
@@ -211,6 +213,13 @@ pub fn (mut g Game) place_block() {
 
 pub fn (mut g Game) pick_block() {
 	if !g.hit.hit || !g.player_state.game_mode.has_hotbar() { return }
+	if g.network_client != unsafe { nil } && g.network_client.protocol_version >= 769 {
+		mut client := g.network_client
+		client.send_pick_item_from_block(g.hit.x, g.hit.y, g.hit.z, false) or {
+			g.last_error = 'pick block: ${err.msg()}'
+		}
+		return
+	}
 	id := g.world.get_block(g.hit.x, g.hit.y, g.hit.z)
 	mut base := g.registry.find(g.registry.info(id).name)
 	if base == 0 { base = id }
@@ -232,12 +241,23 @@ pub fn (mut g Game) pick_block() {
 		return
 	}
 	g.inventory.set_slot(g.selected, base, gameplay.max_stack_size)
+	if g.network_client != unsafe { nil } {
+		g.sync_network_creative_slot(player_container_slot(g.selected), g.inventory.slots[g.selected])
+	}
 	g.name_timer = 2
 }
 
 pub fn (mut g Game) select_slot(slot int) {
-	g.selected = ((slot % 9) + 9) % 9
+	next := ((slot % 9) + 9) % 9
+	changed := next != g.selected
+	g.selected = next
 	g.name_timer = 2
+	if changed && g.network_client != unsafe { nil } {
+		mut client := g.network_client
+		client.send_set_carried_item(g.selected) or {
+			g.last_error = 'held slot: ${err.msg()}'
+		}
+	}
 }
 
 pub fn (g &Game) time_of_day() render.TimeOfDay {
@@ -256,6 +276,12 @@ pub fn (mut g Game) toggle_inventory() {
 	if g.screen == .inventory {
 		g.inventory.return_transient_items()
 		g.screen = .playing
+		if g.network_client != unsafe { nil } {
+			mut client := g.network_client
+			client.send_container_close(0) or {
+				g.last_error = 'close container: ${err.msg()}'
+			}
+		}
 	} else if g.player_state.game_mode != .spectator {
 		g.screen = .inventory
 	}

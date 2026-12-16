@@ -36,3 +36,22 @@ pub fn (mut ui Ui) block_icon(id blocks.BlockId, x f32, y f32, size f32, atlas u
 	ui.quad(.atlas, atlas, [tl, bl, bottom, center]!, uv, icon_color(side_tint, 0.82), f32(icon.left))
 	ui.quad(.atlas, atlas, [center, bottom, br, tr]!, uv, icon_color(side_tint, 0.62), f32(icon.right))
 }
+
+pub fn (mut ui Ui) item_or_block_icon(mut gui GuiAssets, id blocks.BlockId, x f32, y f32, size f32, atlas u32, reg &blocks.Registry, mut model models.BlockModels) {
+	if id == 0 {
+		return
+	}
+	info := reg.info(id)
+	raw := if info.def.java != '' { info.def.java } else { info.name }
+	short_name := if raw.starts_with('minecraft:') { raw[10..] } else { raw }
+	tex := gui.item_texture(short_name)
+	if tex.id != 0 {
+		if tex.w > 0 && tex.h > tex.w && tex.h % tex.w == 0 {
+			ui.sprite_region(tex, x, y, size, size, 0, 0, tex.w, tex.w, 0xffffffff)
+		} else {
+			ui.sprite_full(tex, x, y, size, size, 0xffffffff)
+		}
+		return
+	}
+	ui.block_icon(id, x, y, size, atlas, reg, mut model)
+}

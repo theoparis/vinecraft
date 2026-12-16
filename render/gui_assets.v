@@ -51,6 +51,9 @@ pub mut:
 	icon_iron_sword UiTexture
 	icon_filled_map UiTexture
 	icon_ender_eye  UiTexture
+
+	packs      &assets.PackStack = unsafe { nil }
+	item_cache map[string]UiTexture
 }
 
 fn load_optional_ui_texture(packs &assets.PackStack, paths ...string) UiTexture {
@@ -108,6 +111,7 @@ pub fn load_gui_assets(packs &assets.PackStack) GuiAssets {
 		icon_filled_map: load_optional_ui_texture(packs, 'assets/minecraft/textures/item/filled_map.png',
 			'assets/minecraft/textures/item/map.png')
 		icon_ender_eye:  load_optional_ui_texture(packs, 'assets/minecraft/textures/item/ender_eye.png')
+		packs:           packs
 	}
 
 	for i in 0 .. 7 {
@@ -171,6 +175,42 @@ pub fn (mut g GuiAssets) free() {
 	free_ui_texture(mut g.icon_iron_sword)
 	free_ui_texture(mut g.icon_filled_map)
 	free_ui_texture(mut g.icon_ender_eye)
+	for _, tex in g.item_cache {
+		mut t := tex
+		free_ui_texture(mut t)
+	}
+	g.item_cache.clear()
+}
+
+fn item_texture_candidates(short_name string) []string {
+	base := 'assets/minecraft/textures/item/'
+	return match short_name {
+		'compass' { ['${base}compass_16.png', '${base}compass_00.png'] }
+		'recovery_compass' { ['${base}recovery_compass_16.png', '${base}recovery_compass_00.png'] }
+		'clock' { ['${base}clock_00.png'] }
+		'crossbow' { ['${base}crossbow_standby.png'] }
+		'tipped_arrow' { ['${base}tipped_arrow_base.png', '${base}arrow.png'] }
+		'shield' { ['assets/minecraft/textures/gui/sprites/container/slot/shield.png'] }
+		else { ['${base}${short_name}.png'] }
+	}
+}
+
+pub fn (mut g GuiAssets) item_texture(short_name string) UiTexture {
+	if short_name == '' || g.packs == unsafe { nil } {
+		return UiTexture{}
+	}
+	if short_name in g.item_cache {
+		return g.item_cache[short_name]
+	}
+	mut tex := UiTexture{}
+	for path in item_texture_candidates(short_name) {
+		data := g.packs.read(path) or { continue }
+		img := assets.decode_png(data) or { continue }
+		tex = ui_texture(img)
+		break
+	}
+	g.item_cache[short_name] = tex
+	return tex
 }
 
 pub fn (mut ui Ui) sprite_region(tex UiTexture, x f32, y f32, w f32, h f32, sx int, sy int, sw int, sh int, argb u32) {
