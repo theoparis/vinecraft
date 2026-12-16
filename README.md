@@ -25,7 +25,7 @@ The V compiler and LevelDB module revisions exercised by CI are specified in
 `.github/workflows/ci.yml`. For example, install the module with:
 
 ```sh
-git clone https://github.com/theoparis/v-leveldb.git ~/.vmodules/leveldb
+v install --git https://github.com/vlang/leveldb
 ```
 
 Build and run the V tests:
@@ -36,6 +36,24 @@ v test .
 ./vinecraft --help
 sh tests/smoke.sh ./vinecraft /tmp
 ```
+
+## Microsoft authentication
+
+Java Edition accounts authenticate with a Microsoft account through the device
+code flow; no password or client secret is needed:
+
+```sh
+./vinecraft auth login
+./vinecraft auth status
+./vinecraft auth logout
+```
+
+`auth login` prints a Microsoft verification URL and code, then waits for
+sign-in. The resulting Minecraft access token, refresh token and profile (UUID
+and username) are stored in `$XDG_CONFIG_HOME/vinecraft/account.json` (normally
+`~/.config/vinecraft/account.json`) with owner-only permissions. `auth status`
+refreshes expired tokens automatically. Set `VINECRAFT_CLIENT_ID` or pass
+`--client-id <id>` to use your own Microsoft Entra application.
 
 ## Playing
 

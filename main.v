@@ -6,6 +6,11 @@ import vinecraft.assets
 import vinecraft.cli
 
 fn main() {
+	if os.args.len > 1 && os.args[1] == 'auth' {
+		code := run_auth_command(os.args[2..])
+		if code != 0 { exit(code) }
+		return
+	}
 	opt := cli.parse(os.args[1..]) or {
 		eprintln(err)
 		exit(2)
