@@ -55,6 +55,18 @@ and username) are stored in `$XDG_CONFIG_HOME/vinecraft/account.json` (normally
 refreshes expired tokens automatically. Set `VINECRAFT_CLIENT_ID` or pass
 `--client-id <id>` to use your own Microsoft Entra application.
 
+## Multiplayer
+
+`vinecraft --server host[:port]` connects to a Java Edition server (protocol
+764–777, Minecraft 1.20.2 through 26.3). It queries the server status, performs
+the login handshake with optional zlib compression and AES/CFB8 encryption,
+joins the Mojang session server for online-mode servers, completes the
+configuration phase, and enters the play state. When a saved Microsoft account
+exists (see above), its profile and refreshing access token are used
+automatically; pass `--username <name>` to connect to an offline-mode server
+with a chosen offline profile. The network module is also usable as a library
+for play-state packets.
+
 ## Playing
 
 ```text
@@ -62,6 +74,7 @@ vinecraft [--resource-pack <zip|dir|url>]... [--world <dir>] [--seed n]
           [--render-distance 2..32] [--threads n] [--size WxH] [--fullscreen]
           [--no-vsync] [--pos x y z] [--yaw d] [--pitch d] [--time ticks]
           [--no-save] [--script "..."] [--frames n] [--write-builtin-pack out.zip]
+          [--server host[:port]] [--username name]
 ```
 
 Run `./vinecraft --help` for the complete option and scripted-action list.

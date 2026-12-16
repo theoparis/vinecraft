@@ -4,6 +4,7 @@ import os
 import vinecraft.app
 import vinecraft.assets
 import vinecraft.cli
+import vinecraft.network
 
 fn main() {
 	if os.args.len > 1 && os.args[1] == 'auth' {
@@ -17,6 +18,18 @@ fn main() {
 	}
 	if opt.help {
 		print(cli.usage)
+		return
+	}
+	if opt.server != '' {
+		client := network.connect(opt.server, network.ConnectConfig{
+			username: opt.username
+		}) or {
+			eprintln('error: ${err}')
+			exit(1)
+		}
+		defer {
+			client.free()
+		}
 		return
 	}
 	if opt.export_pack != '' {
