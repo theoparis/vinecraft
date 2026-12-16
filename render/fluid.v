@@ -3,43 +3,47 @@ module render
 import vinecraft.blocks
 import vinecraft.models
 
-fn fluid_height(b blocks.BlockInfo) f32 {
-	return if b.fluid_depth >= 8 { f32(1) } else { f32(0.889) - f32(0.111) * f32(b.fluid_depth) }
+@[inline]
+fn fluid_height(depth u8) f32 {
+	return if depth >= 8 { f32(1) } else { f32(0.889) - f32(0.111) * f32(depth) }
 }
 
-fn fluid_same(reg &blocks.Registry, id blocks.BlockId, name string) bool {
-	return id != 0 && reg.info(id).name == name
+@[inline]
+fn fluid_same(metas []blocks.BlockMeta, id blocks.BlockId, lava bool) bool {
+	if id == 0 { return false }
+	m := metas[int(id)]
+	return m.flags & blocks.bf_liquid != 0 && m.is_lava == lava
 }
 
-fn fluid_mesh(mut out MeshData, s MeshScratch, reg &blocks.Registry, model &models.BlockModels, id blocks.BlockId, x int, y int, z int, biome u8) {
-	info := reg.info(id)
-	lava := info.name.ends_with('lava')
-	layer := if lava { model.lava_layer() } else { model.water_layer() }
+@[direct_array_access]
+fn fluid_mesh(mut out MeshData, ctx MeshContext, meta blocks.BlockMeta, model &models.BlockModels, cidx int, x int, y int, z int, biome u8) {
+	metas := ctx.metas
+	lava := meta.is_lava
+	layer := f32(if lava { model.lava_layer() } else { model.water_layer() })
 	tint := if lava { u32(0xffffff) } else { model.tint_color(.water, biome) }
-	top := if fluid_same(reg, s.ids[local_index(x, y + 1, z)], info.name) {
+	tr := f32((tint >> 16) & 255)
+	tg := f32((tint >> 8) & 255)
+	tb := f32(tint & 255)
+	top := if fluid_same(metas, ctx.ids[cidx + 1], lava) {
 		f32(1)
 	} else {
-		fluid_height(info)
+		fluid_height(meta.fluid_depth)
 	}
 	x0 := f32(x)
 	x1 := x0 + 1
 	z0 := f32(z)
 	z1 := z0 + 1
 	for d in 0 .. 6 {
-		dir := dirs[d]
-		nx := x + dir[0]
-		ny := y + dir[1]
-		nz := z + dir[2]
-		i := local_index(nx, ny, nz)
-		if s.opaque[i] { continue }
-		nid := s.ids[i]
+		ni := cidx + dir_steps[d]
+		if ctx.opaque[ni] { continue }
+		nid := ctx.ids[ni]
 		mut bottom := f32(0)
-		if fluid_same(reg, nid, info.name) {
+		if fluid_same(metas, nid, lava) {
 			if d < 2 { continue }
-			nh := if fluid_same(reg, s.ids[local_index(nx, ny + 1, nz)], info.name) {
+			nh := if fluid_same(metas, ctx.ids[ni + 1], lava) {
 				f32(1)
 			} else {
-				fluid_height(reg.info(nid))
+				fluid_height(metas[int(nid)].fluid_depth)
 			}
 			if nh >= top { continue }
 			bottom = nh
@@ -59,6 +63,12 @@ fn fluid_mesh(mut out MeshData, s MeshScratch, reg &blocks.Registry, model &mode
 		vb := if d >= 2 { 1 - bottom } else { f32(1) }
 		uvs := [[f32(0), vt]!, [f32(0), vb]!, [f32(1), vb]!, [f32(1), vt]!]!
 		shade := if lava { f32(1) } else { dir_shade[d] }
+		rb := u8(tr * shade + f32(0.5))
+		gb := u8(tg * shade + f32(0.5))
+		bb := u8(tb * shade + f32(0.5))
+		ab := if lava { u8(255) } else { u8(200) }
+		sk_b := if lava { u8(255) } else { light_byte(f32(ctx.sky[ni])) }
+		bk_b := if lava { u8(255) } else { light_byte(f32(ctx.light[ni])) }
 		for k in 0 .. 4 {
 			v := Vertex{
 				x:     points[k][0]
@@ -67,20 +77,12 @@ fn fluid_mesh(mut out MeshData, s MeshScratch, reg &blocks.Registry, model &mode
 				u:     uvs[k][0]
 				v:     uvs[k][1]
 				layer: layer
-				r:     byte_color(f32((tint >> 16) & 255) / 255 * shade)
-				g:     byte_color(f32((tint >> 8) & 255) / 255 * shade)
-				b:     byte_color(f32(tint & 255) / 255 * shade)
-				a:     if lava {
-					u8(255)
-				} else {
-					u8(200)
-				}
-				sky:   if lava { u8(255) } else { byte_color(f32(s.sky[i]) / 15) }
-				blk:   if lava {
-					u8(255)
-				} else {
-					byte_color(f32(s.light[i]) / 15)
-				}
+				r:     rb
+				g:     gb
+				b:     bb
+				a:     ab
+				sky:   sk_b
+				blk:   bk_b
 			}
 			if lava { out.opaque << v } else { out.translucent << v }
 		}

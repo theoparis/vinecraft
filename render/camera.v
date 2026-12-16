@@ -70,8 +70,7 @@ pub:
 	planes [6][4]f32
 }
 
-pub fn (c Camera) frustum() Frustum {
-	m := c.view_proj()
+pub fn frustum_from_vp(m Mat4) Frustum {
 	mut planes := [6][4]f32{}
 	for i in 0 .. 6 {
 		row := i / 2
@@ -81,6 +80,10 @@ pub fn (c Camera) frustum() Frustum {
 		for col in 0 .. 4 { planes[i][col] /= n }
 	}
 	return Frustum{ planes: planes }
+}
+
+pub fn (c Camera) frustum() Frustum {
+	return frustum_from_vp(c.view_proj())
 }
 
 pub fn (f Frustum) intersects(mn Vec3, mx Vec3) bool {

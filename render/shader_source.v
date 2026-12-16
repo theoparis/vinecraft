@@ -85,7 +85,7 @@ fragment float4 main0(DomeOut in [[stage_in]], constant DomeUniforms& u [[buffer
 
 const sky_quad_vs_msl = '#include <metal_stdlib>
 using namespace metal;
-struct SkyUniforms { float4x4 vp; };
+struct SkyUniforms { float4x4 vp; float4 tint; float4 rot_clip; };
 struct SkyIn {
     float3 pos [[attribute(0)]];
     float2 uv [[attribute(1)]];
@@ -94,9 +94,13 @@ struct SkyIn {
 struct SkyOut { float4 position [[position]]; float2 vuv; float4 vcolor; };
 ' + msl_clip_z + '
 vertex SkyOut main0(SkyIn in [[stage_in]], constant SkyUniforms& u [[buffer(0)]]) {
+    float3 rp = float3(in.pos.x * u.rot_clip.x - in.pos.y * u.rot_clip.y,
+                       in.pos.x * u.rot_clip.y + in.pos.y * u.rot_clip.x,
+                       in.pos.z);
     SkyOut o;
-    o.position = gl_to_metal_z(u.vp * float4(in.pos, 1.0));
-    o.vuv = in.uv; o.vcolor = in.color;
+    o.position = gl_to_metal_z(u.vp * float4(rp, 1.0));
+    o.vuv = in.uv;
+    o.vcolor = in.color * u.tint * (rp.y >= u.rot_clip.z ? 1.0 : 0.0);
     return o;
 }
 '
@@ -165,6 +169,34 @@ fragment float4 main0(WorldOut in [[stage_in]],
     float3 bright = mix(float3(0.035), float3(1.0), l * l * (0.35 + 0.65 * l));
     float f = clamp((in.dist - u.u_params.x) / max(u.u_params.y - u.u_params.x, 0.001), 0.0, 1.0);
     return float4(mix(texel.rgb * in.color.rgb * bright, u.u_fog.rgb, f), texel.a * in.color.a);
+}
+'
+
+const world_solid_fs_msl = '#include <metal_stdlib>
+using namespace metal;
+struct WorldUniforms { float4 u_fog; float4 u_params; };
+struct WorldOut {
+    float4 position [[position]];
+    float2 uv;
+    float layer [[flat]];
+    float4 color;
+    float2 light;
+    float dist;
+};
+fragment float4 main0(WorldOut in [[stage_in]],
+                      texture2d_array<float> atlas [[texture(0)]],
+                      texture2d<float> anim [[texture(1)]],
+                      sampler smp [[sampler(0)]],
+                      constant WorldUniforms& u [[buffer(0)]]) {
+    float2 an = anim.read(uint2(uint(int(in.layer + 0.5)), 0)).rg;
+    float a = u.u_params.z / max(an.y, 1.0);
+    float b = max(an.x, 1.0);
+    float frame = floor(a - b * floor(a / b));
+    float4 texel = atlas.sample(smp, in.uv, uint(round(in.layer + frame)));
+    float3 l = max(float3(in.light.x * u.u_fog.w), float3(1.0, 0.87, 0.70) * in.light.y);
+    float3 bright = mix(float3(0.035), float3(1.0), l * l * (0.35 + 0.65 * l));
+    float f = clamp((in.dist - u.u_params.x) / max(u.u_params.y - u.u_params.x, 0.001), 0.0, 1.0);
+    return float4(mix(texel.rgb * in.color.rgb * bright, u.u_fog.rgb, f), 1.0);
 }
 '
 

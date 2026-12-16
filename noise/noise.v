@@ -272,6 +272,7 @@ fn (g Generator) sample3(seed i32, x f32, y f32, z f32) f32 {
 }
 
 // grid2 fills out[y * nx + x] for x in 0..nx, y in 0..ny.
+@[direct_array_access]
 pub fn (g Generator) grid2(mut out []f32, x f32, y f32, nx int, ny int, dx f32, dy f32, seed int) {
 	assert nx > 0 && ny > 0 && i64(nx) * i64(ny) <= out.len
 	seed_v := i32(seed)
@@ -285,6 +286,7 @@ pub fn (g Generator) grid2(mut out []f32, x f32, y f32, nx int, ny int, dx f32, 
 }
 
 // grid3 fills out[(z * ny + y) * nx + x].
+@[direct_array_access]
 pub fn (g Generator) grid3(mut out []f32, x f32, y f32, z f32, nx int, ny int, nz int, dx f32, dy f32, dz f32, seed int) {
 	assert nx > 0 && ny > 0 && nz > 0 && i64(nx) * i64(ny) * i64(nz) <= out.len
 	seed_v := i32(seed)

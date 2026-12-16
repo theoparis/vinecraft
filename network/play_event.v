@@ -61,8 +61,11 @@ pub:
 
 pub struct TimeEvent {
 pub:
-	world_age   i64
-	time_of_day i64
+	world_age    i64
+	time_of_day  i64
+	partial_tick f32
+	rate         f32  = 1
+	has_clock    bool = true
 }
 
 pub struct GameModeEvent {

@@ -25,6 +25,7 @@ pub fn new_block_models(packs &assets.PackStack, registry &blocks.Registry, max_
 		}
 	}
 	bm.anim = [f32(1), f32(1)]
+	bm.layer_opaque = [true]
 	bm.layer_ids['<missing>'] = 0
 	bm.init_tints()
 	return bm
@@ -84,16 +85,22 @@ fn (mut bm BlockModels) add_layer(name string) u16 {
 		bm.layer_ids[n] = 0
 		return 0
 	}
+	mut all_opaque := true
 	for index in seq {
 		fi := clamp_int(index, 0, count - 1)
 		for y in 0 .. bm.tile {
 			for x in 0 .. bm.tile {
 				source := ((fi * img.w + y * img.w / bm.tile) * img.w + x * img.w / bm.tile) * 4
+				if img.rgba[source + 3] < 255 { all_opaque = false }
 				bm.pixels << img.rgba[source..source + 4]
 			}
 		}
 		bm.anim << f32(1)
 		bm.anim << f32(1)
+		bm.layer_opaque << true
+	}
+	for k in 0 .. seq.len {
+		bm.layer_opaque[idx + k] = all_opaque
 	}
 	bm.anim[idx * 2] = f32(seq.len)
 	bm.anim[idx * 2 + 1] = f32(frametime)

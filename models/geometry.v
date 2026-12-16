@@ -85,7 +85,8 @@ fn (mut bm BlockModels) bake_model(ref ModelRef, mut out BakedBlock) {
 				}
 			}
 			layer := if tex == '' || tex.starts_with('#') { u16(0) } else { bm.add_layer(tex) }
-			mut q := BakedQuad{ layer: layer, cull: i8(f.cull), tint: i8(f.tint), shade: el.shade, dir: i8(d) }
+			opaque_tex := int(layer) < bm.layer_opaque.len && bm.layer_opaque[int(layer)]
+			mut q := BakedQuad{ layer: layer, cull: i8(f.cull), tint: i8(f.tint), shade: el.shade, dir: i8(d), opaque_tex: opaque_tex }
 			a := el.from
 			b := el.to
 			u := if f.has_uv {

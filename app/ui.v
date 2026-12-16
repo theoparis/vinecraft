@@ -114,7 +114,7 @@ pub fn draw_ui(mut ui render.Ui, mut g Game, mut block_models models.BlockModels
 				'Facing: ${dirs[direction]}  Biome id: ${biome}',
 				'Chunks: ${g.world.loaded_count()} loaded, ${g.world.inflight_count()} in flight, gen ${g.world.chunks_generated()} / disk ${g.world.chunks_loaded_from_disk()}, write queue ${g.world.writer_queue()}',
 				'Sections: ${stats.sections} (${stats.drawn} drawn, ${stats.quads / 1000}k quads), meshing ${stats.in_flight} / pending ${stats.pending}',
-				'Render distance: ${g.radius}  Threads: ${g.threads}  Time: ${g.ticks % 24000} (${if g.frozen {
+				'Render distance: ${g.radius}  Threads: ${g.threads}  Time: ${((g.ticks % 24000) + 24000) % 24000} (${if g.frozen {
 					'frozen'
 				} else {
 					'running'

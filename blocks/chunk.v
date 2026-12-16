@@ -111,14 +111,16 @@ pub fn (mut c Chunk) set(x int, y int, z int, id BlockId) bool {
 pub fn (mut c Chunk) recompute_column_height(x int, z int, r &Registry) {
 	mut h := min_y
 	mut lh := min_y
+	base := (x << 8) | (z << 4)
 	for si := num_subs - 1; si >= 0 && lh == min_y; si-- {
 		s := c.subs[si]
 		if s.len == 0 { continue }
+		sec_y := (si + min_sub) * 16 + 1
 		for y := 15; y >= 0; y-- {
-			id := s[sub_index(x, y, z)]
+			id := s[base | y]
 			if id == 0 { continue }
-			wy := (si + min_sub) * 16 + y + 1
-			flags := r.info(id).flags
+			wy := sec_y + y
+			flags := r.meta(id).flags
 			if h == min_y && flags & (bf_opaque | bf_liquid | bf_leaves) != 0 { h = wy }
 			if flags & bf_opaque != 0 {
 				lh = wy
@@ -131,15 +133,65 @@ pub fn (mut c Chunk) recompute_column_height(x int, z int, r &Registry) {
 	c.light_height[col_index(x, z)] = i16(lh)
 }
 
+@[direct_array_access]
 pub fn (mut c Chunk) recompute_heights(r &Registry) {
+	mut metas := []BlockMeta{cap: r.count()}
+	r.copy_metas(mut metas)
+	mut top_sub := num_subs - 1
+	for top_sub >= 0 && c.subs[top_sub].len == 0 {
+		top_sub--
+	}
+	if top_sub < 0 {
+		for i in 0 .. 256 {
+			c.height[i] = min_y
+			c.light_height[i] = min_y
+		}
+		return
+	}
 	for x in 0 .. 16 {
-		for z in 0 .. 16 { c.recompute_column_height(x, z, r) }
+		for z in 0 .. 16 {
+			mut h := min_y
+			mut lh := min_y
+			base := (x << 8) | (z << 4)
+			for si := top_sub; si >= 0 && lh == min_y; si-- {
+				s := c.subs[si]
+				if s.len == 0 { continue }
+				sec_y := (si + min_sub) * 16 + 1
+				for y := 15; y >= 0; y-- {
+					id := s[base | y]
+					if id == 0 { continue }
+					wy := sec_y + y
+					flags := metas[int(id)].flags
+					if h == min_y && flags & (bf_opaque | bf_liquid | bf_leaves) != 0 { h = wy }
+					if flags & bf_opaque != 0 {
+						lh = wy
+						break
+					}
+				}
+			}
+			if h == min_y { h = lh }
+			idx := col_index(x, z)
+			c.height[idx] = i16(h)
+			c.light_height[idx] = i16(lh)
+		}
 	}
 }
 
 pub fn (c &Chunk) snapshot() ChunkSnapshot {
 	mut subs := [24][]BlockId{}
 	for i in 0 .. num_subs { subs[i] = c.subs[i].clone() }
+	return ChunkSnapshot{ pos: c.pos, subs: subs, height: c.height, light_height: c.light_height, biome: c.biome }
+}
+
+pub fn (c &Chunk) snapshot_range(min_sec int, max_sec int) ChunkSnapshot {
+	mut subs := [24][]BlockId{}
+	lo := if min_sec < 0 { 0 } else { min_sec }
+	hi := if max_sec >= num_subs { num_subs - 1 } else { max_sec }
+	for i := lo; i <= hi; i++ {
+		if c.subs[i].len > 0 {
+			subs[i] = c.subs[i].clone()
+		}
+	}
 	return ChunkSnapshot{ pos: c.pos, subs: subs, height: c.height, light_height: c.light_height, biome: c.biome }
 }
 

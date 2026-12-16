@@ -106,7 +106,7 @@ fn (mut bm BlockModels) bake_locked(id blocks.BlockId) {
 		if baked.quads.len == 0 && !intentionally_empty {
 			baked.missing = true
 			for d in 0 .. 6 {
-				mut q := BakedQuad{ cull: i8(d), dir: i8(d), boundary: true }
+				mut q := BakedQuad{ cull: i8(d), dir: i8(d), boundary: true, opaque_tex: true }
 				for v in 0 .. 4 {
 					fv := face_verts[d][v]
 					for a in 0 .. 3 { q.pos[v][a] = f32(fv[a]) }
@@ -117,20 +117,39 @@ fn (mut bm BlockModels) bake_locked(id blocks.BlockId) {
 			}
 		}
 	}
-	bm.table[u16(id)] = baked
+	idx := int(id)
+	if idx >= bm.baked_list.len {
+		new_len := if idx + 1 > bm.baked_list.len * 2 { idx + 1 } else { bm.baked_list.len * 2 }
+		mut grown := []&BakedBlock{len: new_len, init: unsafe { nil }}
+		for k, p in bm.baked_list {
+			unsafe { grown[k] = p }
+		}
+		bm.baked_list = grown
+	}
+	bm.baked_list[idx] = &BakedBlock{
+		quads:        baked.quads
+		alts:         baked.alts
+		total_weight: baked.total_weight
+		missing:      baked.missing
+	}
 }
 
 pub fn (mut bm BlockModels) bake(id blocks.BlockId) {
 	bm.mutex.@lock()
 	defer { bm.mutex.unlock() }
-	if u16(id) !in bm.table { bm.bake_locked(id) }
+	idx := int(id)
+	if idx >= bm.baked_list.len || bm.baked_list[idx] == unsafe { nil } {
+		bm.bake_locked(id)
+	}
 }
 
 pub fn (mut bm BlockModels) build() {
 	bm.mutex.@lock()
 	defer { bm.mutex.unlock() }
 	for id in 0 .. bm.registry.count() {
-		if u16(id) !in bm.table { bm.bake_locked(blocks.BlockId(id)) }
+		if id >= bm.baked_list.len || bm.baked_list[id] == unsafe { nil } {
+			bm.bake_locked(blocks.BlockId(id))
+		}
 	}
 	bm.water = bm.add_layer('block/water_still')
 	bm.lava = bm.add_layer('block/lava_still')
@@ -139,60 +158,96 @@ pub fn (mut bm BlockModels) build() {
 pub fn (mut bm BlockModels) baked(id blocks.BlockId) ?BakedBlock {
 	bm.mutex.@lock()
 	defer { bm.mutex.unlock() }
-	if u16(id) !in bm.table { return none }
-	return bm.table[u16(id)]
+	idx := int(id)
+	if idx >= bm.baked_list.len || bm.baked_list[idx] == unsafe { nil } {
+		return none
+	}
+	return *bm.baked_list[idx]
+}
+
+// baked_ref returns a stable, immutable pointer to the baked model for id,
+// baking it on demand. Callers can cache this pointer per BlockId without
+// re-acquiring the mutex.
+pub fn (mut bm BlockModels) baked_ref(id blocks.BlockId) &BakedBlock {
+	bm.mutex.@lock()
+	idx := int(id)
+	if idx >= bm.baked_list.len || bm.baked_list[idx] == unsafe { nil } {
+		bm.bake_locked(id)
+	}
+	res := bm.baked_list[idx]
+	bm.mutex.unlock()
+	return res
 }
 
 pub fn (mut bm BlockModels) icon(id blocks.BlockId) Icon {
+	idx := int(id)
+	bm.mutex.@lock()
+	if idx < bm.has_icon.len && bm.has_icon[idx] {
+		ic := bm.icon_cache[idx]
+		bm.mutex.unlock()
+		return ic
+	}
+	mut baked_ptr := &BakedBlock(unsafe { nil })
+	if idx < bm.baked_list.len {
+		baked_ptr = bm.baked_list[idx]
+	}
+	bm.mutex.unlock()
+
 	mut icon := Icon{}
-	b := bm.baked(id) or {
-		bi := bm.registry.info(id)
-		if bi.liquid() {
-			l := if bi.name.ends_with('lava') { bm.lava } else { bm.water }
+	if baked_ptr == unsafe { nil } || baked_ptr.quads.len == 0 {
+		m := bm.registry.meta(id)
+		if m.liquid() {
+			l := if m.is_lava { bm.lava } else { bm.water }
 			icon.top = l
 			icon.left = l
 			icon.right = l
 		}
-		return icon
-	}
-	if b.quads.len == 0 {
-		bi := bm.registry.info(id)
-		if bi.liquid() {
-			l := if bi.name.ends_with('lava') { bm.lava } else { bm.water }
-			icon.top = l
-			icon.left = l
-			icon.right = l
-		}
-		return icon
-	}
-	mut boundaries := 0
-	for q in b.quads { if q.boundary { boundaries++ } }
-	cubeish := boundaries >= 3
-	mut top := false
-	mut left := false
-	mut right := false
-	for q in b.quads {
-		if cubeish && !q.boundary { continue }
-		if q.dir == 1 && !top {
-			icon.top = q.layer
-			top = true
-		} else if q.dir == 3 && !left {
-			icon.left = q.layer
-			left = true
-		} else if q.dir == 5 && !right {
-			icon.right = q.layer
-			right = true
-		}
-	}
-	if !cubeish {
-		icon.flat = true
-		icon.top = b.quads[0].layer
-		icon.left = icon.top
-		icon.right = icon.top
 	} else {
-		if !top { icon.top = icon.left }
-		if !left { icon.left = icon.top }
-		if !right { icon.right = icon.left }
+		mut boundaries := 0
+		for q in baked_ptr.quads { if q.boundary { boundaries++ } }
+		cubeish := boundaries >= 3
+		mut top := false
+		mut left := false
+		mut right := false
+		for q in baked_ptr.quads {
+			if cubeish && !q.boundary { continue }
+			if q.dir == 1 && !top {
+				icon.top = q.layer
+				top = true
+			} else if q.dir == 3 && !left {
+				icon.left = q.layer
+				left = true
+			} else if q.dir == 5 && !right {
+				icon.right = q.layer
+				right = true
+			}
+		}
+		if !cubeish {
+			icon.flat = true
+			icon.top = baked_ptr.quads[0].layer
+			icon.left = icon.top
+			icon.right = icon.top
+		} else {
+			if !top { icon.top = icon.left }
+			if !left { icon.left = icon.top }
+			if !right { icon.right = icon.left }
+		}
 	}
+
+	bm.mutex.@lock()
+	if idx >= bm.has_icon.len {
+		new_len := if idx + 1 > bm.has_icon.len * 2 { idx + 1 } else { bm.has_icon.len * 2 }
+		mut g_icons := []Icon{len: new_len}
+		mut g_has := []bool{len: new_len}
+		for k in 0 .. bm.has_icon.len {
+			g_icons[k] = bm.icon_cache[k]
+			g_has[k] = bm.has_icon[k]
+		}
+		bm.icon_cache = g_icons
+		bm.has_icon = g_has
+	}
+	bm.icon_cache[idx] = icon
+	bm.has_icon[idx] = true
+	bm.mutex.unlock()
 	return icon
 }

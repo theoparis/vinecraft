@@ -6,7 +6,7 @@ import math
 fn put(mut c blocks.Chunk, reg &blocks.Registry, x int, y int, z int, id blocks.BlockId, only_air bool) {
 	if x < 0 || x > 15 || z < 0 || z > 15 { return }
 	cur := c.get(x, y, z)
-	if only_air && cur != 0 && reg.info(cur).flags & blocks.bf_plant == 0 { return }
+	if only_air && cur != 0 && reg.meta(cur).flags & blocks.bf_plant == 0 { return }
 	c.set(x, y, z, id)
 }
 
@@ -20,6 +20,18 @@ fn layer(mut c blocks.Chunk, reg &blocks.Registry, mut rng Rng, cx int, cy int, 
 }
 
 fn (g &WorldGen) features(mut c blocks.Chunk, cols []Column, reg &blocks.Registry, px int, pz int) {
+	oak_log := reg.find('oak_log')
+	oak_leaves := reg.find('oak_leaves')
+	birch_log := reg.find('birch_log')
+	birch_leaves := reg.find('birch_leaves')
+	spruce_log := reg.find('spruce_log')
+	spruce_leaves := reg.find('spruce_leaves')
+	acacia_log := reg.find('acacia_log')
+	acacia_leaves := reg.find('acacia_leaves')
+	jungle_log := reg.find('jungle_log')
+	jungle_leaves := reg.find('jungle_leaves')
+	dark_oak_log := reg.find('dark_oak_log')
+	dark_oak_leaves := reg.find('dark_oak_leaves')
 	wx0 := px * 16
 	wz0 := pz * 16
 	for lz := -pad; lz < 16 + pad; lz++ {
@@ -57,37 +69,37 @@ fn (g &WorldGen) features(mut c blocks.Chunk, cols []Column, reg &blocks.Registr
 			if !best { continue }
 			mut rng := Rng{ s: hv ^ 0x1234 }
 			mut shape := 0
-			mut log := reg.find('oak_log')
-			mut leaves := reg.find('oak_leaves')
+			mut log := oak_log
+			mut leaves := oak_leaves
 			mut trunk := rng.range(4, 6)
 			match col.biome {
 				27 {
-					log = reg.find('birch_log')
-					leaves = reg.find('birch_leaves')
+					log = birch_log
+					leaves = birch_leaves
 					trunk = rng.range(5, 7)
 				}
 				4 {
 					if rng.chance(0.2) {
-						log = reg.find('birch_log')
-						leaves = reg.find('birch_leaves')
+						log = birch_log
+						leaves = birch_leaves
 						trunk = rng.range(5, 7)
 					}
 				}
 				5, 30, 12, 3 {
-					log = reg.find('spruce_log')
-					leaves = reg.find('spruce_leaves')
+					log = spruce_log
+					leaves = spruce_leaves
 					trunk = rng.range(6, 9)
 					shape = 1
 				}
 				35 {
-					log = reg.find('acacia_log')
-					leaves = reg.find('acacia_leaves')
+					log = acacia_log
+					leaves = acacia_leaves
 					trunk = rng.range(4, 5)
 					shape = 2
 				}
 				21 {
-					log = reg.find('jungle_log')
-					leaves = reg.find('jungle_leaves')
+					log = jungle_log
+					leaves = jungle_leaves
 					if rng.chance(0.55) {
 						trunk = rng.range(9, 15)
 						shape = 3
@@ -96,8 +108,8 @@ fn (g &WorldGen) features(mut c blocks.Chunk, cols []Column, reg &blocks.Registr
 					}
 				}
 				29 {
-					log = reg.find('dark_oak_log')
-					leaves = reg.find('dark_oak_leaves')
+					log = dark_oak_log
+					leaves = dark_oak_leaves
 					trunk = rng.range(5, 7)
 					shape = 4
 				}
@@ -186,8 +198,25 @@ fn (g &WorldGen) ground_cover(mut c blocks.Chunk, cols []Column, reg &blocks.Reg
 	sand := reg.find('sand')
 	dirt := reg.find('dirt')
 	water := reg.find('water')
-	flowers := ['dandelion', 'poppy', 'azure_bluet', 'oxeye_daisy', 'cornflower', 'allium', 'red_tulip',
-		'pink_tulip', 'lily_of_the_valley']
+	short_grass := reg.find('short_grass')
+	fern := reg.find('fern')
+	pumpkin := reg.find('pumpkin')
+	brown_mushroom := reg.find('brown_mushroom')
+	red_mushroom := reg.find('red_mushroom')
+	cactus := reg.find('cactus')
+	dead_bush := reg.find('dead_bush')
+	sugar_cane := reg.find('sugar_cane')
+	flowers := [
+		reg.find('dandelion'),
+		reg.find('poppy'),
+		reg.find('azure_bluet'),
+		reg.find('oxeye_daisy'),
+		reg.find('cornflower'),
+		reg.find('allium'),
+		reg.find('red_tulip'),
+		reg.find('pink_tulip'),
+		reg.find('lily_of_the_valley'),
+	]!
 	for lx in 0 .. 16 {
 		for lz in 0 .. 16 {
 			col := cols[(lz + pad) * ext + lx + pad]
@@ -201,36 +230,36 @@ fn (g &WorldGen) ground_cover(mut c blocks.Chunk, cols []Column, reg &blocks.Reg
 				match col.biome {
 					1, 4, 27, 35 {
 						if v < 0.16 {
-							c.set(lx, h + 1, lz, reg.find('short_grass'))
+							c.set(lx, h + 1, lz, short_grass)
 						} else if v < 0.175 {
-							c.set(lx, h + 1, lz, reg.find(flowers[int((hv >> 20) % 9)]))
+							c.set(lx, h + 1, lz, flowers[int((hv >> 20) % 9)])
 						} else if v > 0.9995 {
-							c.set(lx, h + 1, lz, reg.find('pumpkin'))
+							c.set(lx, h + 1, lz, pumpkin)
 						}
 					}
 					5, 30 {
 						if v < 0.08 {
-							c.set(lx, h + 1, lz, reg.find('fern'))
+							c.set(lx, h + 1, lz, fern)
 						} else if v < 0.12 {
-							c.set(lx, h + 1, lz, reg.find('short_grass'))
+							c.set(lx, h + 1, lz, short_grass)
 						}
 					}
 					21 {
 						if v < 0.22 {
-							c.set(lx, h + 1, lz, reg.find('short_grass'))
+							c.set(lx, h + 1, lz, short_grass)
 						} else if v < 0.34 {
-							c.set(lx, h + 1, lz, reg.find('fern'))
+							c.set(lx, h + 1, lz, fern)
 						}
 					}
 					29 {
 						if v < 0.06 {
-							c.set(lx, h + 1, lz, reg.find('short_grass'))
+							c.set(lx, h + 1, lz, short_grass)
 						} else if v < 0.075 {
-							c.set(lx, h + 1, lz, reg.find(if (hv >> 20) % 2 != 0 {
-								'brown_mushroom'
+							c.set(lx, h + 1, lz, if (hv >> 20) % 2 != 0 {
+								brown_mushroom
 							} else {
-								'red_mushroom'
-							}))
+								red_mushroom
+							})
 						}
 					}
 					else {}
@@ -238,14 +267,14 @@ fn (g &WorldGen) ground_cover(mut c blocks.Chunk, cols []Column, reg &blocks.Reg
 			} else if ground == sand && col.biome == 2 {
 				if v < 0.004 {
 					for i in 0 .. (1 + int((hv >> 24) % 3)) {
-						c.set(lx, h + 1 + i, lz, reg.find('cactus'))
+						c.set(lx, h + 1 + i, lz, cactus)
 					}
 				} else if v < 0.02 {
-					c.set(lx, h + 1, lz, reg.find('dead_bush'))
+					c.set(lx, h + 1, lz, dead_bush)
 				}
 			} else if (ground == sand || ground == dirt || ground == grass) && h == sea_level && v < 0.05 {
 				mut near_water := false
-				for dir in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+				for dir in [[1, 0]!, [-1, 0]!, [0, 1]!, [0, -1]!]! {
 					nx := lx + dir[0]
 					nz := lz + dir[1]
 					if nx >= 0 && nx <= 15 && nz >= 0 && nz <= 15 && c.get(nx, h, nz) == water {
@@ -254,7 +283,7 @@ fn (g &WorldGen) ground_cover(mut c blocks.Chunk, cols []Column, reg &blocks.Reg
 				}
 				if near_water {
 					for i in 0 .. (1 + int((hv >> 24) % 3)) {
-						c.set(lx, h + 1 + i, lz, reg.find('sugar_cane'))
+						c.set(lx, h + 1 + i, lz, sugar_cane)
 					}
 				}
 			}

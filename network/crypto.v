@@ -69,6 +69,16 @@ fn (mut c CryptoState) decrypt(mut data []u8) {
 	c.dec.decrypt(mut data)
 }
 
+@[direct_array_access]
+fn (mut c CryptoState) decrypt_byte(ct u8) u8 {
+	pt := ct ^ aes128_keystream_byte(&c.dec.key, c.dec.state)
+	for j in 0 .. 15 {
+		c.dec.state[j] = c.dec.state[j + 1]
+	}
+	c.dec.state[15] = ct
+	return pt
+}
+
 struct DerElement {
 	tag     u8
 	content []u8

@@ -74,7 +74,11 @@ fn worker(mut s WorkerState) {
 			}
 		}
 		job := s.jobs[best]
-		s.jobs.delete(best)
+		last := s.jobs.len - 1
+		if best != last {
+			s.jobs[best] = s.jobs[last]
+		}
+		s.jobs.delete_last()
 		s.mutex.unlock()
 		mut result := Ready{ pos: job.pos }
 		exists := s.store.has_chunk(job.pos) or {
@@ -144,9 +148,9 @@ mut:
 	network        bool
 	stopped        bool
 	sequence       u64
-	chunks         map[string]&blocks.Chunk
-	inflight       map[string]bool
-	dirty          map[string]u32
+	chunks         map[u64]&blocks.Chunk
+	inflight       map[u64]bool
+	dirty          map[u64]u32
 	offsets        []blocks.ChunkPos
 	offsets_radius int = -1
 	frame          int
@@ -182,7 +186,8 @@ pub fn new_network_world(reg &blocks.Registry) &World {
 	}
 }
 
-fn key(x int, z int) string { return '${x},${z}' }
+@[inline]
+fn key(x int, z int) u64 { return (u64(u32(x)) << 32) | u64(u32(z)) }
 
 fn floor_div16(x int) int { return if x >= 0 { x / 16 } else { (x - 15) / 16 } }
 
@@ -325,6 +330,17 @@ pub fn (w &World) snapshot3x3(cx int, cz int) ?[9]blocks.ChunkSnapshot {
 	return out
 }
 
+pub fn (w &World) snapshot3x3_range(cx int, cz int, min_sec int, max_sec int) ?[9]blocks.ChunkSnapshot {
+	mut out := [9]blocks.ChunkSnapshot{}
+	for dz in -1 .. 2 {
+		for dx in -1 .. 2 {
+			c := w.get_chunk(cx + dx, cz + dz) or { return none }
+			out[(dz + 1) * 3 + dx + 1] = c.snapshot_range(min_sec, max_sec)
+		}
+	}
+	return out
+}
+
 pub fn (mut w World) take_dirty() []DirtyChunk {
 	mut out := []DirtyChunk{cap: w.dirty.len}
 	for k, mask in w.dirty {
@@ -366,7 +382,7 @@ pub fn (mut w World) save_dirty(wait bool) ! {
 
 fn (mut w World) unload_far(cx int, cz int, radius int) {
 	keep := radius + 2
-	mut remove := []string{}
+	mut remove := []u64{}
 	for k, c in w.chunks {
 		dx := c.pos.x - cx
 		dz := c.pos.z - cz

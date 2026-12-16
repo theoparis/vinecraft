@@ -684,6 +684,40 @@ fn test_play_block_position_and_chat_events() ! {
 	time_payload << encode_f32(1)
 	time_event := client.handle_update_time(time_payload)!
 	assert time_event.world_age == 1000 && time_event.time_of_day == 6000
+	assert time_event.has_clock && time_event.rate == 1.0
+
+	// 26.1+ periodic sync with zero clock updates must not reset time_of_day to 0.
+	mut empty_time := encode_i64(1020)
+	empty_time << encode_varint(0)
+	empty_event := client.handle_update_time(empty_time)!
+	assert !empty_event.has_clock
+	assert empty_event.time_of_day == 6000
+
+	// 26.1+ paused clock (rate == 0) with partial tick.
+	mut paused_time := encode_i64(1040)
+	paused_time << encode_varint(1)
+	paused_time << encode_varint(0)
+	paused_time << encode_test_varlong(12000)
+	paused_time << encode_f32(0.25)
+	paused_time << encode_f32(0.0)
+	paused_event := client.handle_update_time(paused_time)!
+	assert paused_event.has_clock && paused_event.time_of_day == 12000
+	assert paused_event.partial_tick == f32(0.25) && paused_event.rate == 0.0
+
+	// 1.21.2 (protocol 768) tick_day_time flag.
+	client.protocol_version = 768
+	mut v768_time := encode_i64(2000)
+	v768_time << encode_i64(8000)
+	v768_time << u8(0) // frozen
+	v768_event := client.handle_update_time(v768_time)!
+	assert v768_event.has_clock && v768_event.time_of_day == 8000 && v768_event.rate == 0.0
+
+	// 1.21.1 (protocol 767) negative dayTime indicates frozen time.
+	client.protocol_version = 767
+	mut v767_time := encode_i64(2100)
+	v767_time << encode_i64(-9000)
+	v767_event := client.handle_update_time(v767_time)!
+	assert v767_event.has_clock && v767_event.time_of_day == 9000 && v767_event.rate == 0.0
 
 	chat_payload := [u8(8), 0, 2, `h`, `i`, 0]
 	chat_event := client.handle_system_chat(chat_payload)!
