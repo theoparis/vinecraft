@@ -1,8 +1,30 @@
 module network
 
-enum PlayEvent {
+enum PlayEventState {
 	ignored
 	login
+}
+
+fn sign_extend_bits(value u64, bits int) i64 {
+	mask := (u64(1) << bits) - 1
+	v := value & mask
+	if (v & (u64(1) << (bits - 1))) != 0 {
+		return i64(v) - i64(u64(1) << bits)
+	}
+	return i64(v)
+}
+
+pub fn encode_position(x int, y int, z int) []u8 {
+	v := ((u64(x) & 0x3ffffff) << 38) | ((u64(z) & 0x3ffffff) << 12) | (u64(y) & 0xfff)
+	return encode_i64(i64(v))
+}
+
+fn decode_position(value i64) (int, int, int) {
+	u := u64(value)
+	x := int(sign_extend_bits(u >> 38, 26))
+	z := int(sign_extend_bits(u >> 12, 26))
+	y := int(sign_extend_bits(u, 12))
+	return x, y, z
 }
 
 fn (mut c ClientConnection) parse_join_info(payload []u8) ! {
@@ -20,7 +42,29 @@ fn (mut c ClientConnection) parse_join_info(payload []u8) ! {
 	max_players := int(r.read_varint()!)
 	view_distance := int(r.read_varint()!)
 	simulation_distance := int(r.read_varint()!)
+	_ := r.read_bool() or { false } // reduced debug info
+	_ := r.read_bool() or { false } // enable respawn screen
+	_ := r.read_bool() or { false } // do limited crafting
+	mut game_mode := 0
+	mut dimension := if dimensions.len > 0 { dimensions[0] } else { '' }
+	mut hashed_seed := i64(0)
+	if r.remaining() > 0 {
+		if c.protocol_version <= 765 {
+			_ := r.read_string()! // world type
+			name := r.read_string()!
+			dimension = name
+			hashed_seed = r.read_i64()!
+			game_mode = int(r.read_u8()!)
+		} else {
+			_ := r.read_varint()! // dimension type registry id
+			name := r.read_string()!
+			dimension = name
+			hashed_seed = r.read_i64()!
+			game_mode = int(r.read_i8()!)
+		}
+	}
 	c.entity_id = entity_id
+	c.game_mode = game_mode
 	c.join_info = JoinInfo{
 		entity_id:           entity_id
 		is_hardcore:         is_hardcore
@@ -28,10 +72,13 @@ fn (mut c ClientConnection) parse_join_info(payload []u8) ! {
 		max_players:         max_players
 		view_distance:       view_distance
 		simulation_distance: simulation_distance
+		game_mode:           game_mode
+		dimension:           dimension
+		hashed_seed:         hashed_seed
 	}
 }
 
-fn (mut c ClientConnection) handle_player_position(payload []u8) ! {
+fn (mut c ClientConnection) handle_player_position(payload []u8) !PositionEvent {
 	mut r := new_packet_reader(payload)
 	mut teleport_id := i32(0)
 	mut x := f64(0)
@@ -39,16 +86,18 @@ fn (mut c ClientConnection) handle_player_position(payload []u8) ! {
 	mut z := f64(0)
 	mut yaw := f32(0)
 	mut pitch := f32(0)
+	mut rel_flags := 0
 	if c.protocol_version >= 771 {
 		teleport_id = r.read_varint()!
 		x = r.read_f64()!
 		y = r.read_f64()!
 		z = r.read_f64()!
-		_ := r.read_f64()!
-		_ := r.read_f64()!
-		_ := r.read_f64()!
+		_ := r.read_f64()! // velocity x
+		_ := r.read_f64()! // velocity y
+		_ := r.read_f64()! // velocity z
 		yaw = r.read_f32()!
 		pitch = r.read_f32()!
+		rel_flags = int(r.read_i32()!)
 	} else {
 		x = r.read_f64()!
 		y = r.read_f64()!
@@ -58,9 +107,22 @@ fn (mut c ClientConnection) handle_player_position(payload []u8) ! {
 		_ := r.read_i8()!
 		teleport_id = r.read_varint()!
 	}
+	if c.has_position && rel_flags != 0 {
+		if rel_flags & 0x01 != 0 { x += c.player_x }
+		if rel_flags & 0x02 != 0 { y += c.player_y }
+		if rel_flags & 0x04 != 0 { z += c.player_z }
+		if rel_flags & 0x08 != 0 { yaw += c.player_yaw }
+		if rel_flags & 0x10 != 0 { pitch += c.player_pitch }
+	}
+	c.player_x = x
+	c.player_y = y
+	c.player_z = z
+	c.player_yaw = yaw
+	c.player_pitch = pitch
+	c.has_position = true
 	ids := play_ids(c.protocol_version)
 	mut response := encode_varint(teleport_id)
-	if c.protocol_version >= 775 {
+	if c.protocol_version >= 777 {
 		response << encode_f64(x)
 		response << encode_f64(y)
 		response << encode_f64(z)
@@ -68,45 +130,218 @@ fn (mut c ClientConnection) handle_player_position(payload []u8) ! {
 		response << encode_f32(pitch)
 	}
 	c.send_packet(ids.sb_confirm_teleport, response)!
+	return PositionEvent{
+		x:              x
+		y:              y
+		z:              z
+		yaw:            yaw
+		pitch:          pitch
+		teleport_id:    teleport_id
+		relative_flags: rel_flags
+	}
 }
 
-fn (mut c ClientConnection) handle_play_packet(pkt Packet) !PlayEvent {
+fn decode_disconnect_reason(payload []u8, protocol int) string {
+	if protocol <= 764 {
+		mut r := new_packet_reader(payload)
+		raw := r.read_string() or { '' }
+		return format_json_text(raw)
+	}
+	reason := format_nbt_text(payload)
+	return if reason != '' { reason } else { 'unknown reason' }
+}
+
+fn (mut c ClientConnection) handle_chunk_data(payload []u8) !ChunkEvent {
+	chunk := decode_chunk_packet(payload, c.protocol_version)!
+	return ChunkEvent{
+		x:        chunk.x
+		z:        chunk.z
+		sections: chunk.sections
+	}
+}
+
+fn (mut c ClientConnection) handle_block_update(payload []u8) !BlockUpdateEvent {
+	mut r := new_packet_reader(payload)
+	raw_pos := r.read_i64()!
+	state_id := r.read_varint()!
+	x, y, z := decode_position(raw_pos)
+	return BlockUpdateEvent{
+		x:        x
+		y:        y
+		z:        z
+		state_id: state_id
+	}
+}
+
+fn (mut c ClientConnection) handle_section_blocks(payload []u8) !SectionBlocksEvent {
+	mut r := new_packet_reader(payload)
+	section_pos := u64(r.read_i64()!)
+	section_x := int(sign_extend_bits(section_pos >> 42, 22))
+	section_z := int(sign_extend_bits(section_pos >> 20, 22))
+	section_y := int(sign_extend_bits(section_pos, 20))
+	count := int(r.read_varint()!)
+	if count < 0 || count > 65536 {
+		return error('invalid section block count ${count}')
+	}
+	mut updates := []SectionBlockUpdate{cap: count}
+	for _ in 0 .. count {
+		raw := u64(r.read_varlong()!)
+		state_id := i32(raw >> 12)
+		lx := int((raw >> 8) & 0xf)
+		lz := int((raw >> 4) & 0xf)
+		ly := int(raw & 0xf)
+		updates << SectionBlockUpdate{
+			x:        section_x * 16 + lx
+			y:        section_y * 16 + ly
+			z:        section_z * 16 + lz
+			state_id: state_id
+		}
+	}
+	return SectionBlocksEvent{
+		updates: updates
+	}
+}
+
+fn (mut c ClientConnection) handle_system_chat(payload []u8) !ChatEvent {
+	mut r := new_packet_reader(payload)
+	mut message := ''
+	if c.protocol_version <= 764 {
+		message = format_json_text(r.read_string()!)
+	} else {
+		message = read_nbt_text(mut r)!
+	}
+	overlay := r.read_bool() or { false }
+	return ChatEvent{
+		message: message
+		overlay: overlay
+	}
+}
+
+fn (mut c ClientConnection) handle_update_time(payload []u8) !TimeEvent {
+	mut r := new_packet_reader(payload)
+	age := r.read_i64()!
+	mut time_of_day := i64(0)
+	if c.protocol_version >= 775 {
+		clock_count := int(r.read_varint()!)
+		for i in 0 .. clock_count {
+			id := r.read_varint()!
+			total := r.read_varlong()!
+			_ := r.read_f32()! // fractional time
+			_ := r.read_f32()! // rate
+			if i == 0 || id == 0 {
+				time_of_day = total
+			}
+		}
+	} else {
+		time_of_day = r.read_i64()!
+		if c.protocol_version >= 773 {
+			_ := r.read_bool()!
+		}
+	}
+	c.world_age = age
+	c.world_time = time_of_day
+	return TimeEvent{
+		world_age:   age
+		time_of_day: time_of_day
+	}
+}
+
+fn (mut c ClientConnection) handle_set_health(payload []u8) !HealthEvent {
+	mut r := new_packet_reader(payload)
+	health := r.read_f32()!
+	food := int(r.read_varint()!)
+	_ := r.read_f32()! // saturation
+	c.health = health
+	c.food = food
+	return HealthEvent{
+		health: health
+		food:   food
+	}
+}
+
+fn (mut c ClientConnection) process_play_packet(pkt Packet) !PlayEvent {
 	ids := play_ids(c.protocol_version)
 	if pkt.id == ids.login {
 		c.parse_join_info(pkt.payload)!
-		return .login
+		c.logged_in_play = true
+		return PlayEvent(NoEvent{})
 	}
 	if pkt.id == ids.keep_alive {
 		c.send_packet(ids.sb_keep_alive, pkt.payload)!
-		return .ignored
+		return PlayEvent(NoEvent{})
 	}
 	if pkt.id == ids.position {
-		c.handle_player_position(pkt.payload)!
-		return .ignored
+		event := c.handle_player_position(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if pkt.id == ids.chunk_data {
+		event := c.handle_chunk_data(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if pkt.id == ids.unload_chunk {
+		mut r := new_packet_reader(pkt.payload)
+		chunk_z := int(r.read_i32()!)
+		chunk_x := int(r.read_i32()!)
+		return PlayEvent(ChunkUnloadEvent{
+			x: chunk_x
+			z: chunk_z
+		})
+	}
+	if pkt.id == ids.block_update {
+		event := c.handle_block_update(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if pkt.id == ids.section_blocks_update {
+		event := c.handle_section_blocks(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if pkt.id == ids.system_chat {
+		event := c.handle_system_chat(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if pkt.id == ids.update_time {
+		event := c.handle_update_time(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if pkt.id == ids.set_health {
+		event := c.handle_set_health(pkt.payload)!
+		return PlayEvent(event)
+	}
+	if pkt.id == ids.game_event {
+		mut r := new_packet_reader(pkt.payload)
+		event_type := r.read_u8()!
+		value := r.read_f32()!
+		if event_type == 3 {
+			c.game_mode = int(value)
+			return PlayEvent(GameModeEvent{
+				mode: int(value)
+			})
+		}
+		return PlayEvent(NoEvent{})
 	}
 	if pkt.id == ids.start_configuration {
 		c.send_packet(ids.sb_configuration_ack, []u8{})!
 		c.state = .configuration
 		c.run_configuration()!
-		return .ignored
+		return PlayEvent(NoEvent{})
 	}
 	if pkt.id == ids.disconnect {
-		reason := if c.protocol_version == 764 {
-			mut r := new_packet_reader(pkt.payload)
-			format_json_text(r.read_string() or { '' })
-		} else {
-			format_nbt_text(pkt.payload)
-		}
-		return error('disconnected: ${if reason != '' { reason } else { 'unknown reason' }}')
+		reason := decode_disconnect_reason(pkt.payload, c.protocol_version)
+		return error('disconnected: ${reason}')
 	}
-	return .ignored
+	return PlayEvent(NoEvent{})
+}
+
+pub fn (mut c ClientConnection) read_play_event() !PlayEvent {
+	pkt := c.read_packet()!
+	return c.process_play_packet(pkt)!
 }
 
 fn (mut c ClientConnection) await_play_login() ! {
 	for {
 		pkt := c.read_packet()!
-		event := c.handle_play_packet(pkt)!
-		if event == .login {
+		_ := c.process_play_packet(pkt)!
+		if c.logged_in_play {
 			return
 		}
 	}
@@ -116,7 +351,54 @@ fn (mut c ClientConnection) await_play_login() ! {
 // teleports, and configuration requests until the server disconnects.
 pub fn (mut c ClientConnection) run() ! {
 	for {
-		pkt := c.read_packet()!
-		c.handle_play_packet(pkt)!
+		_ := c.read_play_event()!
 	}
+}
+
+pub fn (mut c ClientConnection) send_player_move(x f64, y f64, z f64, yaw_deg f32, pitch_deg f32, on_ground bool, rotated bool) ! {
+	ids := play_ids(c.protocol_version)
+	flags := u8(if on_ground { 0x01 } else { 0x00 })
+	mut payload := []u8{}
+	payload << encode_f64(x)
+	payload << encode_f64(y)
+	payload << encode_f64(z)
+	if rotated {
+		payload << encode_f32(yaw_deg)
+		payload << encode_f32(pitch_deg)
+		payload << flags
+		c.send_packet(ids.sb_position_look, payload)!
+	} else {
+		payload << flags
+		c.send_packet(ids.sb_position, payload)!
+	}
+	// 26.3+ servers allow only one position-bearing movement packet per
+	// client tick; Client Tick End resets that counter.
+	if ids.sb_tick_end >= 0 {
+		c.send_packet(ids.sb_tick_end, []u8{})!
+	}
+}
+
+pub fn (mut c ClientConnection) send_player_action(status int, x int, y int, z int, face int) ! {
+	ids := play_ids(c.protocol_version)
+	mut payload := encode_varint(i32(status))
+	payload << encode_position(x, y, z)
+	payload << u8(face)
+	payload << encode_varint(0) // block change sequence
+	c.send_packet(ids.sb_player_action, payload)!
+}
+
+pub fn (mut c ClientConnection) send_use_item_on(x int, y int, z int, face int, cursor_x f32, cursor_y f32, cursor_z f32) ! {
+	ids := play_ids(c.protocol_version)
+	mut payload := encode_varint(0) // main hand
+	payload << encode_position(x, y, z)
+	payload << encode_varint(i32(face))
+	payload << encode_f32(cursor_x)
+	payload << encode_f32(cursor_y)
+	payload << encode_f32(cursor_z)
+	payload << u8(0) // inside block
+	if c.protocol_version >= 768 {
+		payload << u8(0) // world border hit
+	}
+	payload << encode_varint(0) // sequence
+	c.send_packet(ids.sb_use_item_on, payload)!
 }

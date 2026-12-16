@@ -101,6 +101,11 @@ fn extract_nbt_text(mut r PacketReader, tag u8, depth int) !string {
 	}
 }
 
+fn read_nbt_text(mut r PacketReader) !string {
+	tag := r.read_u8()!
+	return extract_nbt_text(mut r, tag, 0)!
+}
+
 fn format_nbt_text(data []u8) string {
 	mut r := new_packet_reader(data)
 	tag := r.read_u8() or { return '' }

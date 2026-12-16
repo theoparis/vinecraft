@@ -86,6 +86,18 @@ pub fn (mut r PacketReader) read_varint() !i32 {
 	return error('VarInt is too big (exceeded 5 bytes)')
 }
 
+pub fn (mut r PacketReader) read_varlong() !i64 {
+	mut result := u64(0)
+	for i in 0 .. 10 {
+		b := r.read_u8()!
+		result |= u64(b & 0x7f) << (7 * i)
+		if (b & 0x80) == 0 {
+			return i64(result)
+		}
+	}
+	return error('VarLong is too big (exceeded 10 bytes)')
+}
+
 pub fn (mut r PacketReader) read_bytes(n int) ![]u8 {
 	r.need(n)!
 	out := r.data[r.pos..r.pos + n].clone()

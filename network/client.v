@@ -2,6 +2,7 @@ module network
 
 import net
 import rand
+import sync
 import time
 import vinecraft.auth
 
@@ -19,6 +20,9 @@ pub:
 	max_players         int
 	view_distance       int
 	simulation_distance int
+	game_mode           int
+	dimension           string
+	hashed_seed         i64
 }
 
 pub struct ConnectConfig {
@@ -35,6 +39,7 @@ struct Identity {
 	access_token string
 }
 
+@[heap]
 pub struct ClientConnection {
 pub mut:
 	connection            &net.TcpConn
@@ -46,9 +51,23 @@ pub mut:
 	profile               GameProfile
 	entity_id             int
 	join_info             JoinInfo
+	player_x              f64
+	player_y              f64
+	player_z              f64
+	player_yaw            f32
+	player_pitch          f32
+	has_position          bool
+	on_ground             bool
+	health                f32 = 20
+	food                  int = 20
+	game_mode             int
+	world_time            i64
+	world_age             i64
+	logged_in_play        bool
 mut:
 	crypto       &CryptoState = unsafe { nil }
 	access_token string
+	write_mutex  sync.Mutex
 }
 
 pub fn (c &ClientConnection) close() {
@@ -59,11 +78,11 @@ pub fn (c &ClientConnection) free() {
 	c.close()
 }
 
-pub fn new(addr string) !ClientConnection {
+pub fn new(addr string) !&ClientConnection {
 	return connect(addr, ConnectConfig{})
 }
 
-pub fn connect(addr string, config ConnectConfig) !ClientConnection {
+pub fn connect(addr string, config ConnectConfig) !&ClientConnection {
 	mut address := addr.trim_space()
 
 	if !is_valid_host(address) {
@@ -106,7 +125,7 @@ pub fn connect(addr string, config ConnectConfig) !ClientConnection {
 	connection.set_read_timeout(30 * time.second)
 	connection.set_write_timeout(30 * time.second)
 
-	mut client := ClientConnection{
+	mut client := &ClientConnection{
 		connection:       connection
 		host:             host
 		port:             port

@@ -34,14 +34,30 @@ pub:
 
 pub struct PlayIds {
 pub:
-	login                i32
-	keep_alive           i32
-	disconnect           i32
-	position             i32
-	start_configuration  i32
-	sb_keep_alive        i32
-	sb_configuration_ack i32
-	sb_confirm_teleport  i32
+	login                 i32
+	keep_alive            i32
+	disconnect            i32
+	position              i32
+	start_configuration   i32
+	chunk_data            i32
+	unload_chunk          i32
+	block_update          i32
+	section_blocks_update i32
+	system_chat           i32
+	update_time           i32
+	set_health            i32
+	game_event            i32
+	respawn               i32
+	sb_keep_alive         i32
+	sb_configuration_ack  i32
+	sb_tick_end           i32 = -1
+	sb_confirm_teleport   i32
+	sb_position           i32
+	sb_position_look      i32
+	sb_player_action      i32
+	sb_use_item_on        i32
+	sb_client_status      i32
+	sb_chat_message       i32
 }
 
 fn is_supported_protocol(protocol int) bool {
@@ -70,9 +86,15 @@ fn config_ids(protocol int) ConfigIds {
 			sb_accept_conduct:     -1
 		}
 	}
-	select_known := if protocol >= 775 { i32(0x0f) } else { i32(0x0e) }
-	code_of_conduct := if protocol >= 775 { i32(0x14) } else { i32(-1) }
-	accept_conduct := if protocol >= 775 { i32(0x09) } else { i32(-1) }
+	select_known := if protocol >= 776 { i32(0x0f) } else { i32(0x0e) }
+	code_of_conduct := if protocol >= 776 {
+		i32(0x14)
+	} else if protocol >= 773 {
+		i32(0x13)
+	} else {
+		i32(-1)
+	}
+	accept_conduct := if protocol >= 773 { i32(0x09) } else { i32(-1) }
 	return ConfigIds{
 		cb_cookie_request:     0x00
 		cb_disconnect:         0x02
@@ -97,96 +119,277 @@ fn config_ids(protocol int) ConfigIds {
 fn play_ids(protocol int) PlayIds {
 	if protocol == 764 {
 		return PlayIds{
-			login:                0x29
-			keep_alive:           0x24
-			disconnect:           0x1b
-			position:             0x3e
-			start_configuration:  0x65
-			sb_keep_alive:        0x14
-			sb_configuration_ack: 0x0b
-			sb_confirm_teleport:  0x00
+			login:                 0x29
+			keep_alive:            0x24
+			disconnect:            0x1b
+			position:              0x3e
+			start_configuration:   0x65
+			chunk_data:            0x25
+			unload_chunk:          0x1f
+			block_update:          0x09
+			section_blocks_update: 0x45
+			system_chat:           0x67
+			update_time:           0x60
+			set_health:            0x59
+			game_event:            0x20
+			respawn:               0x43
+			sb_keep_alive:         0x14
+			sb_configuration_ack:  0x0b
+			sb_confirm_teleport:   0x00
+			sb_position:           0x16
+			sb_position_look:      0x17
+			sb_player_action:      0x20
+			sb_use_item_on:        0x34
+			sb_client_status:      0x08
+			sb_chat_message:       0x05
 		}
 	}
 	if protocol == 765 {
 		return PlayIds{
-			login:                0x29
-			keep_alive:           0x24
-			disconnect:           0x1b
-			position:             0x3e
-			start_configuration:  0x67
-			sb_keep_alive:        0x15
-			sb_configuration_ack: 0x0b
-			sb_confirm_teleport:  0x00
+			login:                 0x29
+			keep_alive:            0x24
+			disconnect:            0x1b
+			position:              0x3e
+			start_configuration:   0x67
+			chunk_data:            0x25
+			unload_chunk:          0x1f
+			block_update:          0x09
+			section_blocks_update: 0x47
+			system_chat:           0x69
+			update_time:           0x62
+			set_health:            0x5b
+			game_event:            0x20
+			respawn:               0x45
+			sb_keep_alive:         0x15
+			sb_configuration_ack:  0x0b
+			sb_confirm_teleport:   0x00
+			sb_position:           0x17
+			sb_position_look:      0x18
+			sb_player_action:      0x21
+			sb_use_item_on:        0x35
+			sb_client_status:      0x08
+			sb_chat_message:       0x05
 		}
 	}
 	if protocol <= 767 {
 		return PlayIds{
-			login:                0x2b
-			keep_alive:           0x26
-			disconnect:           0x1d
-			position:             0x40
-			start_configuration:  0x69
-			sb_keep_alive:        0x18
-			sb_configuration_ack: 0x0c
-			sb_confirm_teleport:  0x00
+			login:                 0x2b
+			keep_alive:            0x26
+			disconnect:            0x1d
+			position:              0x40
+			start_configuration:   0x69
+			chunk_data:            0x27
+			unload_chunk:          0x21
+			block_update:          0x09
+			section_blocks_update: 0x49
+			system_chat:           0x6c
+			update_time:           0x64
+			set_health:            0x5d
+			game_event:            0x22
+			respawn:               0x47
+			sb_keep_alive:         0x18
+			sb_configuration_ack:  0x0c
+			sb_confirm_teleport:   0x00
+			sb_position:           0x1a
+			sb_position_look:      0x1b
+			sb_player_action:      0x24
+			sb_use_item_on:        0x38
+			sb_client_status:      0x09
+			sb_chat_message:       0x06
 		}
 	}
-	if protocol <= 769 {
+	if protocol == 768 {
 		return PlayIds{
-			login:                0x2c
-			keep_alive:           0x27
-			disconnect:           0x1d
-			position:             0x42
-			start_configuration:  0x70
-			sb_keep_alive:        0x1a
-			sb_configuration_ack: 0x0e
-			sb_confirm_teleport:  0x00
+			login:                 0x2c
+			keep_alive:            0x27
+			disconnect:            0x1d
+			position:              0x42
+			start_configuration:   0x70
+			chunk_data:            0x28
+			unload_chunk:          0x22
+			block_update:          0x09
+			section_blocks_update: 0x4e
+			system_chat:           0x73
+			update_time:           0x6b
+			set_health:            0x62
+			game_event:            0x23
+			respawn:               0x4c
+			sb_keep_alive:         0x1a
+			sb_configuration_ack:  0x0e
+			sb_tick_end:           0x0b
+			sb_confirm_teleport:   0x00
+			sb_position:           0x1c
+			sb_position_look:      0x1d
+			sb_player_action:      0x26
+			sb_use_item_on:        0x3a
+			sb_client_status:      0x0a
+			sb_chat_message:       0x07
+		}
+	}
+	if protocol == 769 {
+		return PlayIds{
+			login:                 0x2c
+			keep_alive:            0x27
+			disconnect:            0x1d
+			position:              0x42
+			start_configuration:   0x70
+			chunk_data:            0x28
+			unload_chunk:          0x22
+			block_update:          0x09
+			section_blocks_update: 0x4e
+			system_chat:           0x73
+			update_time:           0x6b
+			set_health:            0x62
+			game_event:            0x23
+			respawn:               0x4c
+			sb_keep_alive:         0x1a
+			sb_configuration_ack:  0x0e
+			sb_tick_end:           0x0b
+			sb_confirm_teleport:   0x00
+			sb_position:           0x1c
+			sb_position_look:      0x1d
+			sb_player_action:      0x27
+			sb_use_item_on:        0x3c
+			sb_client_status:      0x0a
+			sb_chat_message:       0x07
 		}
 	}
 	if protocol == 770 {
 		return PlayIds{
-			login:                0x2b
-			keep_alive:           0x26
-			disconnect:           0x1c
-			position:             0x41
-			start_configuration:  0x6f
-			sb_keep_alive:        0x1a
-			sb_configuration_ack: 0x0e
-			sb_confirm_teleport:  0x00
+			login:                 0x2b
+			keep_alive:            0x26
+			disconnect:            0x1c
+			position:              0x41
+			start_configuration:   0x6f
+			chunk_data:            0x27
+			unload_chunk:          0x21
+			block_update:          0x08
+			section_blocks_update: 0x4d
+			system_chat:           0x72
+			update_time:           0x6a
+			set_health:            0x61
+			game_event:            0x22
+			respawn:               0x4b
+			sb_keep_alive:         0x1a
+			sb_configuration_ack:  0x0e
+			sb_tick_end:           0x0b
+			sb_confirm_teleport:   0x00
+			sb_position:           0x1c
+			sb_position_look:      0x1d
+			sb_player_action:      0x27
+			sb_use_item_on:        0x3e
+			sb_client_status:      0x0a
+			sb_chat_message:       0x07
 		}
 	}
 	if protocol <= 772 {
 		return PlayIds{
-			login:                0x2b
-			keep_alive:           0x26
-			disconnect:           0x1c
-			position:             0x41
-			start_configuration:  0x6f
-			sb_keep_alive:        0x1b
-			sb_configuration_ack: 0x0f
-			sb_confirm_teleport:  0x00
+			login:                 0x2b
+			keep_alive:            0x26
+			disconnect:            0x1c
+			position:              0x41
+			start_configuration:   0x6f
+			chunk_data:            0x27
+			unload_chunk:          0x21
+			block_update:          0x08
+			section_blocks_update: 0x4d
+			system_chat:           0x72
+			update_time:           0x6a
+			set_health:            0x61
+			game_event:            0x22
+			respawn:               0x4b
+			sb_keep_alive:         0x1b
+			sb_configuration_ack:  0x0f
+			sb_tick_end:           0x0c
+			sb_confirm_teleport:   0x00
+			sb_position:           0x1d
+			sb_position_look:      0x1e
+			sb_player_action:      0x28
+			sb_use_item_on:        0x3f
+			sb_client_status:      0x0b
+			sb_chat_message:       0x08
 		}
 	}
 	if protocol <= 774 {
 		return PlayIds{
-			login:                0x30
-			keep_alive:           0x2b
-			disconnect:           0x20
-			position:             0x46
-			start_configuration:  0x74
-			sb_keep_alive:        0x1b
-			sb_configuration_ack: 0x0f
-			sb_confirm_teleport:  0x00
+			login:                 0x30
+			keep_alive:            0x2b
+			disconnect:            0x20
+			position:              0x46
+			start_configuration:   0x74
+			chunk_data:            0x2c
+			unload_chunk:          0x25
+			block_update:          0x08
+			section_blocks_update: 0x52
+			system_chat:           0x77
+			update_time:           0x6f
+			set_health:            0x66
+			game_event:            0x26
+			respawn:               0x50
+			sb_keep_alive:         0x1b
+			sb_configuration_ack:  0x0f
+			sb_tick_end:           0x0c
+			sb_confirm_teleport:   0x00
+			sb_position:           0x1d
+			sb_position_look:      0x1e
+			sb_player_action:      0x28
+			sb_use_item_on:        0x3f
+			sb_client_status:      0x0b
+			sb_chat_message:       0x08
+		}
+	}
+	if protocol == 775 {
+		return PlayIds{
+			login:                 0x31
+			keep_alive:            0x2c
+			disconnect:            0x20
+			position:              0x48
+			start_configuration:   0x76
+			chunk_data:            0x2d
+			unload_chunk:          0x25
+			block_update:          0x08
+			section_blocks_update: 0x54
+			system_chat:           0x79
+			update_time:           0x71
+			set_health:            0x68
+			game_event:            0x26
+			respawn:               0x52
+			sb_keep_alive:         0x1c
+			sb_configuration_ack:  0x10
+			sb_tick_end:           0x0d
+			sb_confirm_teleport:   0x00
+			sb_position:           0x1e
+			sb_position_look:      0x1f
+			sb_player_action:      0x29
+			sb_use_item_on:        0x42
+			sb_client_status:      0x0c
+			sb_chat_message:       0x09
 		}
 	}
 	return PlayIds{
-		login:                0x32
-		keep_alive:           0x2d
-		disconnect:           0x20
-		position:             0x49
-		start_configuration:  0x78
-		sb_keep_alive:        0x1c
-		sb_configuration_ack: 0x10
-		sb_confirm_teleport:  0x00
+		login:                 0x32
+		keep_alive:            0x2d
+		disconnect:            0x20
+		position:              0x49
+		start_configuration:   0x78
+		chunk_data:            0x2e
+		unload_chunk:          0x26
+		block_update:          0x08
+		section_blocks_update: 0x56
+		system_chat:           0x7c
+		update_time:           0x73
+		set_health:            0x6a
+		game_event:            0x27
+		respawn:               0x54
+		sb_keep_alive:         0x1c
+		sb_configuration_ack:  0x10
+		sb_tick_end:           0x0d
+		sb_confirm_teleport:   0x00
+		sb_position:           0x1e
+		sb_position_look:      0x1f
+		sb_player_action:      0x29
+		sb_use_item_on:        0x42
+		sb_client_status:      0x0c
+		sb_chat_message:       0x09
 	}
 }

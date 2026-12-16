@@ -63,6 +63,8 @@ fn (mut c ClientConnection) write_wire_bytes(data []u8) ! {
 }
 
 pub fn (mut c ClientConnection) send_packet(packet_id i32, payload []u8) ! {
+	c.write_mutex.@lock()
+	defer { c.write_mutex.unlock() }
 	id_bytes := encode_varint(packet_id)
 	if id_bytes.len + payload.len > max_packet_size {
 		return error('packet too large')

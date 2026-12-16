@@ -1,9 +1,11 @@
 module app
 
 import math
+import sync
 import vinecraft.blocks
 import vinecraft.cli
 import vinecraft.gameplay
+import vinecraft.network
 import vinecraft.render
 import vinecraft.storage
 import vinecraft.world
@@ -29,42 +31,61 @@ pub struct Game {
 pub:
 	options cli.Options
 pub mut:
-	world              &world.World        = unsafe { nil }
-	store              &storage.LevelStore = unsafe { nil }
-	registry           &blocks.Registry    = unsafe { nil }
-	generator          &worldgen.WorldGen  = unsafe { nil }
-	player_state       gameplay.Player
-	camera             render.Camera
-	hit                gameplay.RayHit
-	updates            gameplay.BlockUpdates
-	script             Script
-	screen             Screen = .loading
-	hotbar             [9]blocks.BlockId
-	selected           int
-	radius             int = 10
-	ticks              i64 = 1000
-	frozen             bool
-	show_debug_info    bool
-	show_hud           bool = true
-	spawn_pending      bool = true
-	had_saved_player   bool
-	quit_requested     bool
-	pending_screenshot string
-	renderer_idle      bool
-	broken             []BrokenBlock
-	name_timer         f64
-	toast_timer        f64
-	toast              string
-	fps                f64
-	frame_ms           f64
-	threads            int
-	autosave_timer     f64
-	physics_accum      f64
-	update_accum       f64
-	tick_accum         f64
-	break_cooldown     f64
-	place_cooldown     f64
-	last_error         string
+	world                &world.World        = unsafe { nil }
+	store                &storage.LevelStore = unsafe { nil }
+	registry             &blocks.Registry    = unsafe { nil }
+	generator            &worldgen.WorldGen  = unsafe { nil }
+	player_state         gameplay.Player
+	camera               render.Camera
+	hit                  gameplay.RayHit
+	updates              gameplay.BlockUpdates
+	script               Script
+	screen               Screen = .loading
+	hotbar               [9]blocks.BlockId
+	selected             int
+	radius               int = 10
+	ticks                i64 = 1000
+	frozen               bool
+	show_debug_info      bool
+	show_hud             bool = true
+	spawn_pending        bool = true
+	had_saved_player     bool
+	quit_requested       bool
+	pending_screenshot   string
+	renderer_idle        bool
+	broken               []BrokenBlock
+	name_timer           f64
+	toast_timer          f64
+	toast                string
+	fps                  f64
+	frame_ms             f64
+	threads              int
+	autosave_timer       f64
+	physics_accum        f64
+	update_accum         f64
+	tick_accum           f64
+	break_cooldown       f64
+	place_cooldown       f64
+	last_error           string
+	health               f32                       = 20
+	food                 int                       = 20
+	network_client       &network.ClientConnection = unsafe { nil }
+	network_thread       thread
+	network_mutex        sync.Mutex
+	network_events       []network.PlayEvent
+	network_error        string
+	network_closing      bool
+	network_has_position bool
+	network_move_accum   f64
+	network_last_x       f64
+	network_last_y       f64
+	network_last_z       f64
+	network_last_yaw     f32
+	network_last_pitch   f32
+	network_sent_any     bool
+	network_chat         []string
+	java_block_cache     []blocks.BlockId
+	java_name_cache      map[string]blocks.BlockId
 }
 
 pub fn (g &Game) player() &gameplay.Player { return unsafe { &g.player_state } }
@@ -98,12 +119,36 @@ pub fn (mut g Game) set_block(x int, y int, z int, name string, states blocks.St
 }
 
 pub fn (mut g Game) break_block() {
+	if g.network_client != unsafe { nil } {
+		if !g.hit.hit { return }
+		mut client := g.network_client
+		client.send_player_action(0, g.hit.x, g.hit.y, g.hit.z, g.hit.face) or {
+			g.last_error = 'break block: ${err.msg()}'
+		}
+		if !g.player_state.creative {
+			client.send_player_action(2, g.hit.x, g.hit.y, g.hit.z, g.hit.face) or {
+				g.last_error = 'break block: ${err.msg()}'
+			}
+		}
+		return
+	}
 	mut w := gameplay.World(g.world)
 	id := break_target(mut w, mut g.updates, g.hit, g.player_state.creative)
 	if id != 0 { g.broken << BrokenBlock{ id: id, x: g.hit.x, y: g.hit.y, z: g.hit.z } }
 }
 
 pub fn (mut g Game) place_block() {
+	if g.network_client != unsafe { nil } {
+		if !g.hit.hit { return }
+		cx := f32(g.hit.point.x - math.floor(g.hit.point.x))
+		cy := f32(g.hit.point.y - math.floor(g.hit.point.y))
+		cz := f32(g.hit.point.z - math.floor(g.hit.point.z))
+		mut client := g.network_client
+		client.send_use_item_on(g.hit.x, g.hit.y, g.hit.z, g.hit.face, cx, cy, cz) or {
+			g.last_error = 'place block: ${err.msg()}'
+		}
+		return
+	}
 	mut w := gameplay.World(g.world)
 	place_target(mut w, mut g.registry, mut g.updates, g.hit, g.hotbar[g.selected], g.player_state)
 }
@@ -147,7 +192,7 @@ pub fn (mut g Game) quit() { g.quit_requested = true }
 pub fn (mut g Game) save() { g.save_all(true) or { g.last_error = err.msg() } }
 
 pub fn (mut g Game) save_all(wait bool) ! {
-	if g.options.no_save { return }
+	if g.network_client != unsafe { nil } || g.options.no_save { return }
 	g.world.save_dirty(wait)!
 	if !g.spawn_pending {
 		g.store.save_player(saved_player(g.player_state, g.hotbar, g.selected, g.registry))!
@@ -158,6 +203,9 @@ pub fn (mut g Game) save_all(wait bool) ! {
 
 // update advances streaming, script, fixed-step physics, ticks and targeting.
 pub fn (mut g Game) update(dt f64, now f64, input gameplay.MoveInput, left bool, right bool, width int, height int) {
+	if g.network_client != unsafe { nil } {
+		g.drain_network_events()
+	}
 	g.world.update(g.player_state.pos.x, g.player_state.pos.z, g.radius)
 	for e in g.world.take_errors() { eprintln('world: ${e}') }
 	if g.screen == .loading {
@@ -167,6 +215,12 @@ pub fn (mut g Game) update(dt f64, now f64, input gameplay.MoveInput, left bool,
 		g.camera.pitch = g.player_state.pitch
 		cx := int(math.floor(g.player_state.pos.x / 16))
 		cz := int(math.floor(g.player_state.pos.z / 16))
+		if g.network_client != unsafe { nil } {
+			if g.network_has_position && g.world.column_loaded(cx, cz) {
+				g.screen = .playing
+			}
+			return
+		}
 		mut ready := true
 		for x := cx - 1; x <= cx + 1; x++ {
 			for z := cz - 1; z <= cz + 1; z++ { if !g.world.column_loaded(x, z) { ready = false } }
@@ -199,16 +253,20 @@ pub fn (mut g Game) update(dt f64, now f64, input gameplay.MoveInput, left bool,
 		steps++
 	}
 	if steps == 6 { g.physics_accum = 0 }
-	if g.player_state.pos.y < gameplay.min_y - 64 {
+	if g.network_client == unsafe { nil } && g.player_state.pos.y < gameplay.min_y - 64 {
 		g.player_state.pos.y = 200
 		g.player_state.vel = gameplay.Vec3{}
 	}
-	g.update_accum += dt
-	mut w := gameplay.World(g.world)
-	for _ in 0 .. 4 {
-		if g.update_accum < 0.05 { break }
-		g.updates.tick(mut w)
-		g.update_accum -= 0.05
+	if g.network_client != unsafe { nil } {
+		g.send_network_movement(dt)
+	} else {
+		g.update_accum += dt
+		mut w := gameplay.World(g.world)
+		for _ in 0 .. 4 {
+			if g.update_accum < 0.05 { break }
+			g.updates.tick(mut w)
+			g.update_accum -= 0.05
+		}
 	}
 	if g.update_accum > 0.2 { g.update_accum = 0 }
 	if !g.frozen {
@@ -225,11 +283,15 @@ pub fn (mut g Game) update(dt f64, now f64, input gameplay.MoveInput, left bool,
 	g.camera.fovy = f32((70 + if g.player_state.sprinting { 6 } else { 0 }) * math.pi / 180)
 	g.camera.zfar = f32(math.max(160, g.radius * 32))
 	f := g.camera.forward()
-	g.hit = gameplay.raycast(gameplay.World(g.world), eye, gameplay.Vec3{ x: f.x, y: f.y, z: f.z }, if g.player_state.creative {
-		8
+	if g.network_client == unsafe { nil } || g.world.column_loaded(int(math.floor(eye.x / 16)), int(math.floor(eye.z / 16))) {
+		g.hit = gameplay.raycast(gameplay.World(g.world), eye, gameplay.Vec3{ x: f.x, y: f.y, z: f.z }, if g.player_state.creative {
+			8
+		} else {
+			5
+		})
 	} else {
-		5
-	})
+		g.hit = gameplay.RayHit{}
+	}
 	g.break_cooldown = math.max(0, g.break_cooldown - dt)
 	g.place_cooldown = math.max(0, g.place_cooldown - dt)
 	if g.screen == .playing {
