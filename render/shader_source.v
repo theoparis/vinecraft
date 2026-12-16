@@ -262,3 +262,38 @@ fragment float4 main0(ParticleOut in [[stage_in]],
     return float4(mix(t.rgb * in.color.rgb, u.fog.rgb, f), 1.0);
 }
 '
+
+const entity_vs_msl = '#include <metal_stdlib>
+using namespace metal;
+struct EntityUniforms { float4x4 u_vp; };
+struct EntityIn {
+    float3 a_pos [[attribute(0)]];
+    float2 a_uv [[attribute(1)]];
+    float4 a_color [[attribute(2)]];
+};
+struct EntityOut { float4 position [[position]]; float2 v_uv; float4 v_color; float v_dist; };
+' + msl_clip_z + '
+vertex EntityOut main0(EntityIn in [[stage_in]], constant EntityUniforms& u [[buffer(0)]]) {
+    EntityOut o;
+    o.position = gl_to_metal_z(u.u_vp * float4(in.a_pos, 1.0));
+    o.v_uv = in.a_uv;
+    o.v_color = in.a_color;
+    o.v_dist = length(in.a_pos);
+    return o;
+}
+'
+
+const entity_fs_msl = '#include <metal_stdlib>
+using namespace metal;
+struct EntityFsUniforms { float4 u_fog; float4 u_params; };
+struct EntityOut { float4 position [[position]]; float2 v_uv; float4 v_color; float v_dist; };
+fragment float4 main0(EntityOut in [[stage_in]],
+                      texture2d<float> tex [[texture(0)]],
+                      sampler smp [[sampler(0)]],
+                      constant EntityFsUniforms& u [[buffer(0)]]) {
+    float4 texel = tex.sample(smp, in.v_uv);
+    if (texel.a < 0.1) discard_fragment();
+    float f = clamp((in.v_dist - u.u_params.x) / max(u.u_params.y - u.u_params.x, 0.001), 0.0, 1.0);
+    return float4(mix(texel.rgb * in.v_color.rgb, u.fog.rgb, f), 1.0);
+}
+'

@@ -303,3 +303,31 @@ fn test_network_inventory_sync_and_slot_mapping() ! {
 	net_back := g.stack_to_net_item(g.inventory.slots[0])
 	assert net_back.item_id == stone_item_id && net_back.count == 16
 }
+
+fn test_entity_world_interpolation_and_camera_toggle() {
+	mut ew := gameplay.EntityWorld{}
+	ew.set_player_name('uuid-1', 'Alex')
+	ew.spawn(7, 'uuid-1', 'player', gameplay.Vec3{ x: 0, y: 64, z: 0 }, 0, 0, 0)
+	e0 := ew.entities[7] or { panic('entity 7 missing') }
+	assert e0.name == 'Alex'
+
+	ew.move_delta(7, 2.0, 0, 0, true, false, 0, 0, true)
+	for _ in 0 .. 20 {
+		ew.update(0.05)
+	}
+	e1 := ew.entities[7] or { panic('entity 7 missing') }
+	assert e1.pos.x > 1.9 && e1.pos.x <= 2.001
+	assert e1.limb_swing > 0
+
+	ew.remove([7])
+	assert 7 !in ew.entities
+
+	mut g := &Game{}
+	assert g.camera_mode == .first_person
+	g.toggle_camera()
+	assert g.camera_mode == .third_person_back
+	g.toggle_camera()
+	assert g.camera_mode == .third_person_front
+	g.toggle_camera()
+	assert g.camera_mode == .first_person
+}

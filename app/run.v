@@ -22,6 +22,7 @@ mut:
 	ui_gpu       render.UiGpu
 	gui          render.GuiAssets
 	sky_gpu      render.SkyGpu
+	entity_gpu   render.EntityGpu
 	cloud_gpu    render.CloudGpu
 	particle_gpu render.ParticleGpu
 	clouds       render.Clouds
@@ -76,6 +77,7 @@ fn init(data voidptr) {
 	rt.game.threads = workers
 	rt.renderer = render.new_world_renderer(mut rt.models, rt.game.registry, workers)
 	rt.sky_gpu = render.new_sky_gpu(rt.packs)
+	rt.entity_gpu = render.new_entity_gpu(rt.packs)
 	rt.cloud_gpu = render.new_cloud_gpu()
 	rt.particle_gpu = render.new_particle_gpu()
 	rt.clouds = render.new_clouds(rt.packs)
@@ -128,6 +130,43 @@ fn frame(data voidptr) {
 	if rt.game.screen != .loading {
 		if !rt.game.player_state.eyes_in_water { rt.sky_gpu.draw(rt.game.camera, tod, sky) }
 		rt.renderer.draw(rt.game.camera, sky, false)
+		mut entity_list := []render.EntityRenderData{cap: rt.game.entities.entities.len + 1}
+		if rt.game.camera_mode != .first_person && rt.game.game_mode() != .spectator {
+			ps := rt.game.player_state
+			entity_list << render.EntityRenderData{
+				kind:              'player'
+				pos:               render.Vec3d{ x: ps.pos.x, y: ps.pos.y, z: ps.pos.z }
+				body_yaw:          ps.body_yaw
+				head_yaw:          ps.yaw
+				pitch:             ps.pitch
+				limb_swing:        ps.limb_swing
+				limb_swing_amount: ps.limb_swing_amount
+				swing_time:        ps.swing_time
+				age:               ps.age
+				sneaking:          ps.sneaking
+				sky_light:         1.0
+				block_light:       0.0
+			}
+		}
+		for _, e in rt.game.entities.entities {
+			entity_list << render.EntityRenderData{
+				kind:              e.kind
+				pos:               render.Vec3d{ x: e.pos.x, y: e.pos.y, z: e.pos.z }
+				body_yaw:          e.body_yaw
+				head_yaw:          e.head_yaw
+				pitch:             e.pitch
+				limb_swing:        e.limb_swing
+				limb_swing_amount: e.limb_swing_amount
+				swing_time:        e.swing_time
+				age:               e.age
+				sneaking:          e.sneaking
+				sky_light:         1.0
+				block_light:       0.0
+			}
+		}
+		if entity_list.len > 0 {
+			rt.entity_gpu.draw(rt.game.camera, sky, entity_list)
+		}
 		if rt.game.hit.hit && rt.game.screen == .playing {
 			h := rt.game.hit
 			rt.sky_gpu.draw_box_outline(rt.game.camera, render.Vec3d{h.box_min[0], h.box_min[1], h.box_min[2]}, render.Vec3d{h.box_max[0], h.box_max[1], h.box_max[2]}, 1)
@@ -176,6 +215,7 @@ fn cleanup(data voidptr) {
 	if rt.initialized {
 		rt.renderer.free()
 		rt.sky_gpu.free()
+		rt.entity_gpu.free()
 		rt.cloud_gpu.free()
 		rt.particle_gpu.free()
 		rt.gui.free()

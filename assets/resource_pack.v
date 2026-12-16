@@ -40,8 +40,8 @@ fn wanted(path string) bool {
 	for prefix in ['assets/minecraft/blockstates/', 'assets/minecraft/models/block/',
 		'assets/minecraft/textures/block/', 'assets/minecraft/textures/colormap/',
 		'assets/minecraft/textures/font/', 'assets/minecraft/textures/gui/',
-		'assets/minecraft/textures/environment/', 'assets/minecraft/textures/item/', 'pack.mcmeta',
-		'pack.png'] {
+		'assets/minecraft/textures/entity/', 'assets/minecraft/textures/environment/',
+		'assets/minecraft/textures/item/', 'pack.mcmeta', 'pack.png'] {
 		if path.starts_with(prefix) { return true }
 	}
 	return false

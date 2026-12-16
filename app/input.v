@@ -270,6 +270,11 @@ pub fn (mut i Input) event(mut g Game, e &sapp.Event, now f64, ui_width f32, ui_
 					g.toast = 'Saved ${g.pending_screenshot}'
 					g.toast_timer = 3
 				}
+				.f5 {
+					if g.screen == .playing {
+						g.toggle_camera()
+					}
+				}
 				.f11 { sapp.toggle_fullscreen() }
 				else {
 					k := int(e.key_code)

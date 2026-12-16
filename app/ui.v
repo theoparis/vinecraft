@@ -80,6 +80,25 @@ pub fn draw_ui(mut ui render.Ui, mut gui render.GuiAssets, mut g Game, mut block
 		ui.rect(0, 0, w, h, (alpha << 24) | 0x00ff2020)
 	}
 	if g.show_hud {
+		// Overhead nametags for remote multiplayer players
+		if g.screen == .playing || g.screen == .inventory {
+			for _, e in g.entities.entities {
+				if e.kind == 'player' && e.name != '' {
+					sx, sy, vis := g.camera.project_screen(render.Vec3d{
+						x: e.pos.x
+						y: e.pos.y + 2.15
+						z: e.pos.z
+					}, w, h)
+					if vis {
+						tw := ui.text_width(e.name, 1)
+						bx := f32(math.floor(sx - tw / 2))
+						by := f32(math.floor(sy - 8))
+						ui.rect(bx - 2, by - 1, tw + 4, 10, 0x60000000)
+						ui.text(e.name, bx, by, 0xffffffff, true, 1)
+					}
+				}
+			}
+		}
 		if g.screen == .playing && !input.inv_ui.gamemode_switcher {
 			if gui.crosshair.id != 0 {
 				ui.sprite_full(gui.crosshair, f32(math.floor((w - 15) / 2)), f32(math.floor((h - 15) / 2)), 15, 15, 0xe0ffffff)
@@ -168,7 +187,7 @@ pub fn draw_ui(mut ui render.Ui, mut gui render.GuiAssets, mut g Game, mut block
 				'Block: ${bx} ${by} ${bz}  Chunk: ${lx} ${lz} in ${cx} ${cz}',
 				'Facing: ${dirs[direction]}  Biome id: ${biome}  Mode: ${mode}',
 				'Chunks: ${g.world.loaded_count()} loaded, ${g.world.inflight_count()} in flight, gen ${g.world.chunks_generated()} / disk ${g.world.chunks_loaded_from_disk()}, write queue ${g.world.writer_queue()}',
-				'Sections: ${stats.sections} (${stats.drawn} drawn, ${stats.quads / 1000}k quads), meshing ${stats.in_flight} / pending ${stats.pending}',
+				'Sections: ${stats.sections} (${stats.drawn} drawn, ${stats.quads / 1000}k quads), meshing ${stats.in_flight} / pending ${stats.pending}  Entities: ${g.entities.entities.len}',
 				'Render distance: ${g.radius}  Threads: ${g.threads}  Time: ${((g.ticks % 24000) + 24000) % 24000} (${if g.frozen {
 					'frozen'
 				} else {

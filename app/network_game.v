@@ -316,6 +316,43 @@ fn (mut g Game) drain_network_events() {
 				g.apply_player_inventory_slot(event.slot, g.net_item_to_stack(event.item))
 			}
 			network.BlockChangedAckEvent {}
+			network.EntitySpawnEvent {
+				if g.network_client != unsafe { nil } && event.entity_id != g.network_client.entity_id {
+					kind := g.network_client.java_entity_name(event.entity_type)
+					g.entities.spawn(event.entity_id, event.uuid, kind, gameplay.Vec3{
+						x: event.x
+						y: event.y
+						z: event.z
+					}, event.yaw, event.pitch, event.head_yaw)
+				}
+			}
+			network.EntityRemoveEvent {
+				g.entities.remove(event.entity_ids)
+			}
+			network.EntityMoveEvent {
+				g.entities.move_delta(event.entity_id, event.dx, event.dy, event.dz, event.has_pos,
+					event.has_rot, event.yaw, event.pitch, event.on_ground)
+			}
+			network.EntityTeleportEvent {
+				g.entities.teleport(event.entity_id, event.x, event.y, event.z, event.yaw, event.pitch,
+					event.on_ground, event.relative_flags)
+			}
+			network.EntityHeadRotEvent {
+				g.entities.set_head_yaw(event.entity_id, event.head_yaw)
+			}
+			network.EntityAnimateEvent {
+				if event.animation == 0 {
+					g.entities.trigger_swing(event.entity_id)
+				}
+			}
+			network.PlayerInfoEvent {
+				for p in event.players {
+					g.entities.set_player_name(p.uuid, p.name)
+				}
+			}
+			network.PlayerInfoRemoveEvent {
+				g.entities.remove_player_names(event.uuids)
+			}
 			network.DisconnectEvent {
 				g.last_error = 'disconnected: ${event.reason}'
 				g.quit_requested = true

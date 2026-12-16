@@ -67,6 +67,8 @@ pub mut:
 	logged_in_play        bool
 	java_blocks           blocks.JavaBlockTable
 	java_items            blocks.JavaItemTable
+	java_entities         blocks.JavaEntityTable
+	java_components       blocks.JavaComponentTable
 	container_state_id    int
 	held_slot             int
 mut:
@@ -98,6 +100,10 @@ pub fn (c &ClientConnection) java_item_name(item_id int) string {
 
 pub fn (c &ClientConnection) java_item_id(name string) int {
 	return c.java_items.id(name)
+}
+
+pub fn (c &ClientConnection) java_entity_name(entity_type int) string {
+	return c.java_entities.name(entity_type)
 }
 
 pub fn new(addr string) !&ClientConnection {
@@ -145,6 +151,12 @@ pub fn connect(addr string, config ConnectConfig) !&ClientConnection {
 	java_items := blocks.load_java_item_table(protocol) or {
 		return error('failed to load Java item registry: ${err.msg()}')
 	}
+	java_entities := blocks.load_java_entity_table(protocol) or {
+		return error('failed to load Java entity registry: ${err.msg()}')
+	}
+	java_components := blocks.load_java_component_table(protocol) or {
+		return error('failed to load Java component registry: ${err.msg()}')
+	}
 
 	identity := resolve_identity(config)!
 	connection := net.dial_tcp(address) or {
@@ -161,6 +173,8 @@ pub fn connect(addr string, config ConnectConfig) !&ClientConnection {
 		state:            .handshaking
 		java_blocks:      java_blocks
 		java_items:       java_items
+		java_entities:    java_entities
+		java_components:  java_components
 		profile:          GameProfile{
 			uuid: identity.uuid
 			name: identity.username

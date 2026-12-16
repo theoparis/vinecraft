@@ -406,53 +406,97 @@ pub fn (mut state InventoryUiState) handle_click(mut g Game, catalog &CreativeCa
 			}
 		}
 		.armor {
+			before := g.inventory.slots
 			g.inventory.click_aux_slot(mut g.inventory.armor[hit.index], right, shift)
 			if g.network_client != unsafe { nil } {
 				ws := 5 + hit.index
 				if g.player_state.game_mode.is_creative() {
 					g.sync_network_creative_slot(ws, g.inventory.armor[hit.index])
+					for i in 0 .. gameplay.total_slots {
+						if g.inventory.slots[i] != before[i] {
+							g.sync_network_creative_slot(player_container_slot(i), g.inventory.slots[i])
+						}
+					}
 				} else {
+					mut changed := [ws]
+					for i in 0 .. gameplay.total_slots {
+						if g.inventory.slots[i] != before[i] {
+							changed << player_container_slot(i)
+						}
+					}
 					g.sync_network_container_click(ws, if right { 1 } else { 0 }, if shift {
 						1
 					} else {
 						0
-					}, [ws])
+					}, changed)
 				}
 			}
 		}
 		.offhand {
+			before := g.inventory.slots
 			g.inventory.click_aux_slot(mut g.inventory.offhand, right, shift)
 			if g.network_client != unsafe { nil } {
 				if g.player_state.game_mode.is_creative() {
 					g.sync_network_creative_slot(45, g.inventory.offhand)
+					for i in 0 .. gameplay.total_slots {
+						if g.inventory.slots[i] != before[i] {
+							g.sync_network_creative_slot(player_container_slot(i), g.inventory.slots[i])
+						}
+					}
 				} else {
+					mut changed := [45]
+					for i in 0 .. gameplay.total_slots {
+						if g.inventory.slots[i] != before[i] {
+							changed << player_container_slot(i)
+						}
+					}
 					g.sync_network_container_click(45, if right { 1 } else { 0 }, if shift {
 						1
 					} else {
 						0
-					}, [45])
+					}, changed)
 				}
 			}
 		}
 		.craft {
+			before := g.inventory.slots
 			g.inventory.click_aux_slot(mut g.inventory.craft[hit.index], right, shift)
 			if g.network_client != unsafe { nil } && !g.player_state.game_mode.is_creative() {
 				ws := 1 + hit.index
+				mut changed := [ws]
+				for i in 0 .. gameplay.total_slots {
+					if g.inventory.slots[i] != before[i] {
+						changed << player_container_slot(i)
+					}
+				}
 				g.sync_network_container_click(ws, if right { 1 } else { 0 }, if shift {
 					1
 				} else {
 					0
-				}, [ws])
+				}, changed)
 			}
 		}
 		.craft_out {
+			before := g.inventory.slots
+			before_craft := g.inventory.craft
 			g.inventory.take_craft_result(g.registry, shift)
 			if g.network_client != unsafe { nil } && !g.player_state.game_mode.is_creative() {
+				mut changed := [0]
+				for i in 0 .. 4 {
+					if g.inventory.craft[i] != before_craft[i] {
+						changed << (1 + i)
+					}
+				}
+				for i in 0 .. gameplay.total_slots {
+					if g.inventory.slots[i] != before[i] {
+						changed << player_container_slot(i)
+					}
+				}
 				g.sync_network_container_click(0, if right { 1 } else { 0 }, if shift {
 					1
 				} else {
 					0
-				}, [0])
+				}, changed)
 			}
 		}
 		.delete_slot {

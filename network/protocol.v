@@ -34,6 +34,17 @@ pub:
 
 pub struct PlayIds {
 pub:
+	add_entity              i32
+	animate                 i32
+	entity_position_sync    i32 = -1
+	move_entity_pos         i32
+	move_entity_pos_rot     i32
+	move_entity_rot         i32
+	player_info_remove      i32
+	player_info_update      i32
+	remove_entities         i32
+	rotate_head             i32
+	teleport_entity         i32
 	login                   i32
 	keep_alive              i32
 	disconnect              i32
@@ -153,6 +164,16 @@ fn config_ids(protocol int) ConfigIds {
 fn play_ids(protocol int) PlayIds {
 	if protocol == 764 {
 		return PlayIds{
+			add_entity:            0x01
+			animate:               0x03
+			move_entity_pos:       0x2c
+			move_entity_pos_rot:   0x2d
+			move_entity_rot:       0x2e
+			player_info_remove:    0x3b
+			player_info_update:    0x3c
+			remove_entities:       0x40
+			rotate_head:           0x44
+			teleport_entity:       0x6b
 			login:                 0x29
 			keep_alive:            0x24
 			disconnect:            0x1b
@@ -191,6 +212,16 @@ fn play_ids(protocol int) PlayIds {
 	}
 	if protocol == 765 {
 		return PlayIds{
+			add_entity:            0x01
+			animate:               0x03
+			move_entity_pos:       0x2c
+			move_entity_pos_rot:   0x2d
+			move_entity_rot:       0x2e
+			player_info_remove:    0x3b
+			player_info_update:    0x3c
+			remove_entities:       0x40
+			rotate_head:           0x46
+			teleport_entity:       0x6d
 			login:                 0x29
 			keep_alive:            0x24
 			disconnect:            0x1b
@@ -229,6 +260,16 @@ fn play_ids(protocol int) PlayIds {
 	}
 	if protocol <= 767 {
 		return PlayIds{
+			add_entity:            0x01
+			animate:               0x03
+			move_entity_pos:       0x2e
+			move_entity_pos_rot:   0x2f
+			move_entity_rot:       0x30
+			player_info_remove:    0x3d
+			player_info_update:    0x3e
+			remove_entities:       0x42
+			rotate_head:           0x48
+			teleport_entity:       0x70
 			login:                 0x2b
 			keep_alive:            0x26
 			disconnect:            0x1d
@@ -267,6 +308,17 @@ fn play_ids(protocol int) PlayIds {
 	}
 	if protocol == 768 {
 		return PlayIds{
+			add_entity:            0x01
+			animate:               0x03
+			entity_position_sync:  0x20
+			move_entity_pos:       0x2f
+			move_entity_pos_rot:   0x30
+			move_entity_rot:       0x32
+			player_info_remove:    0x3f
+			player_info_update:    0x40
+			remove_entities:       0x47
+			rotate_head:           0x4d
+			teleport_entity:       0x77
 			login:                 0x2c
 			keep_alive:            0x27
 			disconnect:            0x1d
@@ -308,6 +360,17 @@ fn play_ids(protocol int) PlayIds {
 	}
 	if protocol == 769 {
 		return PlayIds{
+			add_entity:              0x01
+			animate:                 0x03
+			entity_position_sync:    0x20
+			move_entity_pos:         0x2f
+			move_entity_pos_rot:     0x30
+			move_entity_rot:         0x32
+			player_info_remove:      0x3f
+			player_info_update:      0x40
+			remove_entities:         0x47
+			rotate_head:             0x4d
+			teleport_entity:         0x77
 			login:                   0x2c
 			keep_alive:              0x27
 			disconnect:              0x1d
@@ -351,6 +414,17 @@ fn play_ids(protocol int) PlayIds {
 	}
 	if protocol == 770 {
 		return PlayIds{
+			add_entity:              0x01
+			animate:                 0x02
+			entity_position_sync:    0x1f
+			move_entity_pos:         0x2e
+			move_entity_pos_rot:     0x2f
+			move_entity_rot:         0x31
+			player_info_remove:      0x3e
+			player_info_update:      0x3f
+			remove_entities:         0x46
+			rotate_head:             0x4c
+			teleport_entity:         0x76
 			login:                   0x2b
 			keep_alive:              0x26
 			disconnect:              0x1c
@@ -394,6 +468,17 @@ fn play_ids(protocol int) PlayIds {
 	}
 	if protocol <= 772 {
 		return PlayIds{
+			add_entity:              0x01
+			animate:                 0x02
+			entity_position_sync:    0x1f
+			move_entity_pos:         0x2e
+			move_entity_pos_rot:     0x2f
+			move_entity_rot:         0x31
+			player_info_remove:      0x3e
+			player_info_update:      0x3f
+			remove_entities:         0x46
+			rotate_head:             0x4c
+			teleport_entity:         0x76
 			login:                   0x2b
 			keep_alive:              0x26
 			disconnect:              0x1c
@@ -437,6 +522,17 @@ fn play_ids(protocol int) PlayIds {
 	}
 	if protocol <= 774 {
 		return PlayIds{
+			add_entity:              0x01
+			animate:                 0x02
+			entity_position_sync:    0x23
+			move_entity_pos:         0x33
+			move_entity_pos_rot:     0x34
+			move_entity_rot:         0x36
+			player_info_remove:      0x43
+			player_info_update:      0x44
+			remove_entities:         0x4b
+			rotate_head:             0x51
+			teleport_entity:         0x7b
 			login:                   0x30
 			keep_alive:              0x2b
 			disconnect:              0x20
@@ -478,8 +574,19 @@ fn play_ids(protocol int) PlayIds {
 			sb_chat_message:         0x08
 		}
 	}
-	if protocol == 775 {
+	if protocol <= 776 {
 		return PlayIds{
+			add_entity:              0x01
+			animate:                 0x02
+			entity_position_sync:    0x23
+			move_entity_pos:         0x35
+			move_entity_pos_rot:     0x36
+			move_entity_rot:         0x38
+			player_info_remove:      0x45
+			player_info_update:      0x46
+			remove_entities:         0x4d
+			rotate_head:             0x53
+			teleport_entity:         0x7d
 			login:                   0x31
 			keep_alive:              0x2c
 			disconnect:              0x20
@@ -522,6 +629,17 @@ fn play_ids(protocol int) PlayIds {
 		}
 	}
 	return PlayIds{
+		add_entity:              0x01
+		animate:                 0x02
+		entity_position_sync:    0x23
+		move_entity_pos:         0x36
+		move_entity_pos_rot:     0x37
+		move_entity_rot:         0x39
+		player_info_remove:      0x46
+		player_info_update:      0x47
+		remove_entities:         0x4e
+		rotate_head:             0x55
+		teleport_entity:         0x80
 		login:                   0x32
 		keep_alive:              0x2d
 		disconnect:              0x20

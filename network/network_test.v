@@ -826,13 +826,14 @@ fn test_java_item_tables_and_slot_codecs() ! {
 	for proto in [764, 777] {
 		empty_bytes := encode_slot(NetItemStack{}, proto)
 		mut er := new_packet_reader(empty_bytes)
-		es, ok0 := decode_slot(mut er, proto)!
+		comps := blocks.load_java_component_table(proto)!
+		es, ok0 := decode_slot(mut er, proto, &comps)!
 		assert ok0 && es.empty()
 
 		item := NetItemStack{ item_id: 1, count: 16 }
 		bytes := encode_slot(item, proto)
 		mut ir := new_packet_reader(bytes)
-		ds, ok1 := decode_slot(mut ir, proto)!
+		ds, ok1 := decode_slot(mut ir, proto, &comps)!
 		assert ok1 && ds.item_id == 1 && ds.count == 16
 	}
 
@@ -877,4 +878,116 @@ fn test_java_item_tables_and_slot_codecs() ! {
 	}
 	he764 := c764.handle_set_held_slot([u8(6)])!
 	assert he764.slot == 6
+}
+
+fn test_container_content_with_components_reaches_hotbar() ! {
+	comps := blocks.load_java_component_table(775)!
+	mut c := ClientConnection{
+		connection:       unsafe { nil }
+		protocol_version: 775
+		java_components:  comps
+	}
+	mut damage_id := -1
+	mut ench_id := -1
+	mut custom_name_id := -1
+	for i, n in comps.components {
+		if n == 'damage' { damage_id = i }
+		if n == 'enchantments' { ench_id = i }
+		if n == 'custom_name' { custom_name_id = i }
+	}
+	assert damage_id >= 0 && ench_id >= 0 && custom_name_id >= 0
+
+	mut pkt := encode_container_id(0, 775)
+	pkt << encode_varint(9) // state_id
+	pkt << encode_varint(46) // full player container 0..45
+	for slot in 0 .. 46 {
+		if slot == 5 {
+			// Damaged + enchanted helmet in armor slot 5
+			pkt << encode_varint(1) // count
+			pkt << encode_varint(100) // item_id
+			pkt << encode_varint(2) // 2 added components
+			pkt << encode_varint(0) // 0 removed
+			pkt << encode_varint(i32(damage_id))
+			pkt << encode_varint(17)
+			pkt << encode_varint(i32(ench_id))
+			pkt << encode_varint(1) // 1 enchantment
+			pkt << encode_varint(5) // ench id
+			pkt << encode_varint(3) // level 3
+		} else if slot == 9 {
+			// Custom-named item in main slot 9 (NBT string tag 8)
+			pkt << encode_varint(1)
+			pkt << encode_varint(101)
+			pkt << encode_varint(1)
+			pkt << encode_varint(0)
+			pkt << encode_varint(i32(custom_name_id))
+			pkt << u8(8) // TAG_String
+			pkt << encode_u16(5)
+			pkt << 'Blade'.bytes()
+		} else if slot == 36 {
+			// Hotbar slot 0 (window slot 36) MUST still be decoded!
+			pkt << encode_slot(NetItemStack{ item_id: 1, count: 64 }, 775)
+		} else if slot == 44 {
+			// Hotbar slot 8 (window slot 44)
+			pkt << encode_slot(NetItemStack{ item_id: 2, count: 12 }, 775)
+		} else {
+			pkt << encode_slot(NetItemStack{}, 775)
+		}
+	}
+	pkt << encode_slot(NetItemStack{ item_id: 3, count: 4 }, 775) // carried
+	ev := c.handle_container_set_content(pkt)!
+	assert ev.items.len == 46
+	assert ev.items[5].item_id == 100 && ev.items[5].count == 1
+	assert ev.items[9].item_id == 101 && ev.items[9].count == 1
+	assert ev.items[36].item_id == 1 && ev.items[36].count == 64
+	assert ev.items[44].item_id == 2 && ev.items[44].count == 12
+	assert ev.carried.item_id == 3 && ev.carried.count == 4
+}
+
+fn test_entity_tables_and_packets() ! {
+	for proto in [764, 768, 773, 775, 777] {
+		et := blocks.load_java_entity_table(proto)!
+		pid := et.id('player')
+		assert pid > 0 && et.name(pid) == 'player'
+		assert et.id('zombie') > 0
+	}
+
+	mut c := ClientConnection{
+		connection:       unsafe { nil }
+		protocol_version: 777
+	}
+	// ADD_ENTITY on 777 with LpVec3 zero byte (0x00)
+	mut sp := encode_varint(55)
+	for i in 0 .. 16 { sp << u8(i + 1) }
+	sp << encode_varint(159) // player
+	sp << encode_f64(10.5)
+	sp << encode_f64(64.0)
+	sp << encode_f64(-3.25)
+	sp << u8(0) // LpVec3 zero velocity
+	sp << u8(0) // pitch
+	sp << u8(64) // yaw = 90 deg
+	sp << u8(64) // head_yaw = 90 deg
+	sp << encode_varint(0) // data
+	sev := c.handle_add_entity(sp)!
+	assert sev.entity_id == 55 && sev.entity_type == 159
+	assert sev.x == 10.5 && sev.y == 64.0 && sev.z == -3.25
+	assert sev.yaw > 89.0 && sev.yaw < 91.0
+
+	// MOVE_ENTITY_POS_ROT
+	mut mv := encode_varint(55)
+	mv << encode_i16(4096) // +1.0 X
+	mv << encode_i16(0)
+	mv << encode_i16(-2048) // -0.5 Z
+	mv << u8(128)
+	mv << u8(0)
+	mv << u8(1)
+	mev := c.handle_move_entity_pos_rot(mv)!
+	assert mev.entity_id == 55 && mev.has_pos && mev.has_rot
+	assert mev.dx == 1.0 && mev.dz == -0.5
+
+	// REMOVE_ENTITIES
+	mut rm := encode_varint(2)
+	rm << encode_varint(55)
+	rm << encode_varint(56)
+	rev := c.handle_remove_entities(rm)!
+	assert rev.entity_ids == [55, 56]
 }

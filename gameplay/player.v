@@ -31,6 +31,15 @@ pub mut:
 	game_mode           GameMode = .creative
 	fall_distance       f64
 	pending_fall_damage f32
+	body_yaw            f32
+	limb_swing          f32
+	limb_swing_amount   f32
+	swing_time          f32
+	age                 f32
+}
+
+pub fn (mut p Player) trigger_swing() {
+	p.swing_time = 0.25
 }
 
 pub fn (p Player) eye_height() f64 { return if p.sneaking { 1.27 } else { 1.62 } }
@@ -196,6 +205,7 @@ pub fn (mut p Player) update(dt f64, input MoveInput, world World) {
 		p.pos.z += dz
 		p.on_ground = false
 		p.fall_distance = 0
+		p.update_anim(dt, start)
 		return
 	}
 	if p.sneaking && p.on_ground {
@@ -252,4 +262,32 @@ pub fn (mut p Player) update(dt f64, input MoveInput, world World) {
 			p.fall_distance = 0
 		}
 	}
+	p.update_anim(dt, start)
+}
+
+fn (mut p Player) update_anim(dt f64, start Vec3) {
+	if dt <= 0 {
+		return
+	}
+	alpha := f32(1.0 - math.exp(-dt * 14.0))
+	horiz := math.hypot(p.pos.x - start.x, p.pos.z - start.z)
+	target_limb := if p.flying {
+		f32(0)
+	} else {
+		f32(math.min(1.0, horiz / math.max(dt * 4.3, 1e-4)))
+	}
+	p.limb_swing_amount += (target_limb - p.limb_swing_amount) * alpha
+	p.limb_swing += f32(horiz * 4.0)
+	if horiz > 0.002 {
+		move_yaw := f32(math.atan2(-(p.pos.x - start.x), p.pos.z - start.z))
+		p.body_yaw = lerp_angle(p.body_yaw, move_yaw, alpha)
+	}
+	diff := wrap_rad(p.yaw - p.body_yaw)
+	if diff > 0.87 {
+		p.body_yaw = wrap_rad(p.yaw - 0.87)
+	} else if diff < -0.87 {
+		p.body_yaw = wrap_rad(p.yaw + 0.87)
+	}
+	p.age += f32(dt)
+	p.swing_time = f32(math.max(0.0, f64(p.swing_time) - dt))
 }
