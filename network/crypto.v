@@ -255,10 +255,11 @@ pub fn join_minecraft_session(access_token string, uuid string, server_hash stri
 		'User-Agent':   'Vinecraft/0.1.0'
 	})!
 	resp := http.fetch(
-		method: .post
-		url:    'https://sessionserver.mojang.com/session/minecraft/join'
-		header: header
-		data:   body
+		method:   .post
+		url:      'https://sessionserver.mojang.com/session/minecraft/join'
+		header:   header
+		data:     body
+		validate: true
 	)!
 	if resp.status_code < 200 || resp.status_code >= 300 {
 		return error('Minecraft session join failed (HTTP ${resp.status_code}): ${resp.body.trim_space()}')
